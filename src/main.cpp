@@ -1,0 +1,107 @@
+// 奶家人街区 —— 程序入口与集成（01 胡智杰）
+// 职责：窗口与帧循环、按键转发、把同一场景与状态交给渲染模块。
+// OpenGL/GLUT 只做窗口、交互、二维投影与像素输出；三维计算全部在 CPU 模块内完成。
+#include "street.hpp"
+
+#if defined(STREET_HAS_GLUT)
+#define GLUT_DISABLE_ATEXIT_HACK
+#include <GLUT.H>
+#endif
+
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+using namespace street;
+
+struct App {
+    Scene scene;
+    State state;
+    int subdivisions = 8;               // 雨棚每个方向的段数（8 -> 128 个三角形）
+};
+
+App g_app;
+
+void refreshScene() {
+    g_app.scene = buildScene(g_app.state, g_app.subdivisions);
+}
+
+bool sceneInputsChanged(const State &a, const State &b) {
+    return a.experiment != b.experiment || a.after != b.after ||
+           a.baffle.x != b.baffle.x || a.baffle.y != b.baffle.y || a.baffle.z != b.baffle.z ||
+           a.light.x != b.light.x || a.light.y != b.light.y || a.light.z != b.light.z ||
+           a.wallAlbedo.r != b.wallAlbedo.r || a.wallAlbedo.g != b.wallAlbedo.g ||
+           a.wallAlbedo.b != b.wallAlbedo.b;
+}
+
+#if defined(STREET_HAS_GLUT)
+
+void display() {
+    // 每帧：CPU 渲染三维场景为图像，再叠加二维导航小地图，最后整幅像素输出。
+    Image frame = render(g_app.scene, g_app.state);
+    drawMap(frame, g_app.state);
+
+    const int winW = g_app.state.width;
+    const int winH = g_app.state.height;
+
+    glViewport(0, 0, winW, winH);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, static_cast<double>(winW), 0.0, static_cast<double>(winH), -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    if (frame.width > 0 && frame.height > 0 && !frame.pixels.empty()) {
+        // 图像左上角为原点：从窗口左上角逐行向下输出（y 方向像素缩放取 -1）。
+        glRasterPos2i(0, winH - 1);
+        glPixelZoom(1.0f, -1.0f);
+        glDrawPixels(frame.width, frame.height, GL_RGB, GL_FLOAT, frame.pixels.data());
+        glPixelZoom(1.0f, 1.0f);
+    }
+    glutSwapBuffers();
+}
+
+void keyboard(unsigned char key, int /*x*/, int /*y*/) {
+    if (key == 27) {                    // Esc 退出
+        std::exit(0);
+    }
+    const State before = g_app.state;
+    handleKey(static_cast<int>(key), g_app.state);   // 1~3 复位 / Enter 前后态 / Space / H / F / M / T
+    if (sceneInputsChanged(before, g_app.state)) {
+        refreshScene();                 // 挡板、灯、墙色或实验切换后按新快照放置 #5～#9
+    }
+    glutPostRedisplay();
+}
+
+#endif
+
+} // namespace
+
+int main(int argc, char **argv) {
+    g_app.state = preset(0, false);     // 默认状态：C0，水平看向 -Z
+    refreshScene();
+
+#if defined(STREET_HAS_GLUT)
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
+    glutInitWindowSize(g_app.state.width, g_app.state.height);
+    glutInitWindowPosition(100, 100);
+    glutCreateWindow("Nai Family Street");
+    glutDisplayFunc(display);
+    glutKeyboardFunc(keyboard);
+    glutMainLoop();
+#else
+    (void)argc;
+    (void)argv;
+    // 未找到课程 GLUT 包时的控制台降级入口：仍执行一次 CPU 渲染链路，便于无 GUI 环境自检。
+    Image frame = render(g_app.scene, g_app.state);
+    drawMap(frame, g_app.state);
+    std::printf("street: console build (GLUT not found). frame %dx%d, %u meshes\n",
+                frame.width, frame.height, static_cast<unsigned>(g_app.scene.meshes.size()));
+#endif
+    return 0;
+}
