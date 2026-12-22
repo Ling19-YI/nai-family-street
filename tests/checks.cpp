@@ -413,6 +413,35 @@ void checkBuildScene() {
             CHECK(nearf(boundsOf(*baffle).lo.y, 0.0f, 1e-3f));
         }
 
+        // #2 奶蛋：buildScene 在 OBJ 上追加了一把黑色手持雨伞
+        // （伞顶过蛋顶 1.65；伞的所有角点 UV 指向 naidan.ppm 的纯黑像素 (472,65)）
+        const Mesh *egg = findMesh(sc, 2);
+        CHECK(egg != nullptr);
+        if (egg) {
+            const Bounds be = boundsOf(*egg);
+            CHECK(be.hi.y > 2.3f && be.hi.y < 2.6f);       // 伞尖约 2.46（本地高度，世界同值）
+            CHECK(be.hi.x > 1.5f);                          // 伞面伸到奶蛋右侧 +X
+            const V2 kBlackUV{472.5f / 512.0f, 65.5f / 341.0f};
+            int blackCorners = 0;
+            for (const auto &f : egg->faces) {
+                for (const Corner &c : f) {
+                    if (c.uv >= 0 && nearV2(egg->uvs[static_cast<std::size_t>(c.uv)], kBlackUV, 1e-4f)) {
+                        ++blackCorners;
+                    }
+                }
+            }
+            CHECK(blackCorners >= 600);                     // 伞约 232 个三角形 → 696 个角点
+            CHECK(egg->material.texture != nullptr);
+            if (egg->material.texture) {
+                const Texture &tx = *egg->material.texture;
+                CHECK(tx.width == 512 && tx.height == 341);
+                if (tx.width == 512 && tx.height == 341) {
+                    const RGB &px = tx.pixels[65u * static_cast<std::size_t>(tx.width) + 472u];
+                    CHECK(px.r < 0.02f && px.g < 0.02f && px.b < 0.02f);   // 伞的 UV 采到纯黑
+                }
+            }
+        }
+
         // #7 路灯：灯杆落地，灯头/灯臂覆盖灯位 L
         const Mesh *lamp = findMesh(sc, 7);
         CHECK(lamp != nullptr);

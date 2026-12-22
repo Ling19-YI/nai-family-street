@@ -451,6 +451,67 @@ Mesh makeWall(const RGB &albedo) {
     return m;
 }
 
+// ---------------------------------------------------------------------------
+// #2 奶蛋的黑色手持雨伞（追加到奶蛋 Mesh 上，共用它的材质与贴图）
+// 伞杆立在蛋身右侧（+X）稍前（+Z），不穿蛋身（蛋最大半径 0.727）也不挡脸；
+// 伞面半径 0.85 m、伞顶 2.46 m，高于蛋顶 1.65 m。
+// 伞的所有角点 UV 都指向 naidan.ppm 里右侧瞳孔处的纯黑像素 (472, 65)
+// （周围 5×5 全为 (1,1,1) 的中性黑，双线性采样也安全），因此不改材质/贴图就得到黑色。
+// ---------------------------------------------------------------------------
+
+constexpr float kUmbX = 0.78f;           // 伞杆（本地坐标，奶蛋脚底中心为原点）
+constexpr float kUmbZ = 0.15f;
+constexpr float kUmbTipY = 2.36f;        // 伞面顶点高度
+constexpr float kUmbPoleR = 0.022f;
+constexpr int kUmbRibs = 8;
+constexpr int kUmbRing = kUmbRibs * 2;
+constexpr V2 kUmbrellaUV{472.5f / 512.0f, 65.5f / 341.0f};
+
+void appendUmbrella(Mesh &mesh) {
+    const std::size_t uvStart = mesh.uvs.size();
+    const V3 tip{kUmbX, kUmbTipY, kUmbZ};
+
+    // 16 点伞沿：偶数点为伞骨尖（半径 0.85，y=2.02），奇数点为骨间凹点（半径 0.74，y=1.94）
+    V3 ring[kUmbRing];
+    for (int i = 0; i < kUmbRing; ++i) {
+        const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kUmbRing);
+        const bool rib = (i % 2) == 0;
+        const float r = rib ? 0.85f : 0.74f;
+        const float y = rib ? 2.02f : 1.94f;
+        ring[i] = V3{kUmbX + r * std::cos(ang), y, kUmbZ + r * std::sin(ang)};
+    }
+    // 锥面外法线：向上偏外（sign=+1 外表面，-1 内表面）
+    auto radialNormal = [](int i, float sign) -> V3 {
+        const float ang = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kUmbRing);
+        return norm3(V3{sign * std::cos(ang) * 0.34f, sign * 0.85f, sign * std::sin(ang) * 0.34f});
+    };
+    for (int i = 0; i < kUmbRing; ++i) {
+        const int j = (i + 1) % kUmbRing;
+        const V3 triP[3] = {tip, ring[i], ring[j]};
+        const V2 triUV[3] = {kUmbrellaUV, kUmbrellaUV, kUmbrellaUV};
+        // 外表面法线朝上；内表面位置相同、法线朝下（addTriAuto 自动翻转绕序），从下方仰视可见
+        const V3 outN[3] = {V3{0.0f, 1.0f, 0.0f}, radialNormal(i, 1.0f), radialNormal(j, 1.0f)};
+        const V3 inN[3] = {V3{0.0f, -1.0f, 0.0f}, radialNormal(i, -1.0f), radialNormal(j, -1.0f)};
+        addTriAuto(mesh, triP, triUV, outN);
+        addTriAuto(mesh, triP, triUV, inN);
+    }
+
+    // 伞杆（从把手高度伸进伞面内部）
+    addCylinder(mesh, V3{kUmbX, 0.55f, kUmbZ}, V3{kUmbX, 2.20f, kUmbZ}, kUmbPoleR, 10);
+    // 伞尖
+    addCylinder(mesh, V3{kUmbX, kUmbTipY, kUmbZ}, V3{kUmbX, 2.45f, kUmbZ}, 0.012f, 6);
+    addSphere(mesh, V3{kUmbX, 2.46f, kUmbZ}, 0.03f, 6, 4);
+    // J 形把手：竖直到 y=0.47，再朝 +Z（观众方向）弯出 0.16 m，端头圆球
+    addCylinder(mesh, V3{kUmbX, 0.55f, kUmbZ}, V3{kUmbX, 0.47f, kUmbZ}, kUmbPoleR, 8);
+    addCylinder(mesh, V3{kUmbX, 0.47f, kUmbZ}, V3{kUmbX, 0.47f, kUmbZ + 0.16f}, kUmbPoleR, 8);
+    addSphere(mesh, V3{kUmbX, 0.47f, kUmbZ + 0.16f}, 0.036f, 6, 4);
+
+    // 伞共用奶蛋的贴图：把所有新增 UV 指向贴图中的黑色像素
+    for (std::size_t i = uvStart; i < mesh.uvs.size(); ++i) {
+        mesh.uvs[i] = kUmbrellaUV;
+    }
+}
+
 } // namespace
 
 // ===========================================================================
@@ -689,6 +750,7 @@ Scene buildScene(const State &state, int subdivisions) {
     scene.meshes.push_back(nailong);
 
     Mesh naidan = loadObj((assets / "models" / "naidan.obj").string(), 2);
+    appendUmbrella(naidan);   // 奶蛋手持一把黑色雨伞（共用奶蛋材质，UV 指向贴图黑色瞳孔像素）
     translateMesh(naidan, V3{0.0f, 0.0f, -4.1f});
     scene.meshes.push_back(naidan);
 
