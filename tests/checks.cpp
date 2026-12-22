@@ -262,14 +262,20 @@ void checkLoadObjAssets() {
     Mesh nw = loadObj("assets/models/naiwa.obj", 3);
     CHECK(nl.object == 1 && nd.object == 2 && nw.object == 3);
     CHECK(nl.name == "nailong" && nd.name == "naidan" && nw.name == "naiwa");
-    CHECK(!nl.positions.empty() && nl.faces.size() > 500);
-    CHECK(!nd.positions.empty() && nd.faces.size() > 500);
-    CHECK(!nw.positions.empty() && nw.faces.size() > 500);
-    CHECK(nl.uvs.size() == nl.positions.size() && nl.normals.size() == nl.positions.size());
-    // MTL 反射率：奶龙黄、奶蛋奶白、奶娃粉
-    CHECK(nl.material.albedo.r > 0.8f && nl.material.albedo.g > 0.6f && nl.material.albedo.b < 0.4f);
-    CHECK(nd.material.albedo.r > 0.9f && nd.material.albedo.g > 0.85f && nd.material.albedo.b > 0.7f);
-    CHECK(nw.material.albedo.r > 0.85f && nw.material.albedo.g < 0.75f && nw.material.albedo.b < 0.7f);
+    CHECK(nl.faces.size() > 500 && nd.faces.size() > 500 && nw.faces.size() > 500);
+    CHECK(!nl.uvs.empty() && !nl.normals.empty());
+    // 三件展品来自 Naiwa Hub 的 GLB 转换（tools/glb_to_obj.py 减面到千级三角形，保证 CPU 光追可跑）；
+    // 每件自带一张 map_Kd 贴图（PPM），MTL 的 Kd 为白色，颜色全在贴图里。
+    CHECK(nl.material.texture && nl.material.texture->width == 512 && nl.material.texture->height == 512);
+    CHECK(nd.material.texture && nd.material.texture->width == 512 && nd.material.texture->height == 341);
+    CHECK(nw.material.texture && nw.material.texture->width == 512 && nw.material.texture->height == 512);
+    CHECK(!nl.material.texture->pixels.empty() && !nd.material.texture->pixels.empty() &&
+          !nw.material.texture->pixels.empty());
+    // 减面后总面数控制在 1 万以内（供实验三 CPU 光追）
+    CHECK(nl.faces.size() >= 1000 && nl.faces.size() <= 5000);
+    CHECK(nd.faces.size() >= 1000 && nd.faces.size() <= 5000);
+    CHECK(nw.faces.size() >= 1000 && nw.faces.size() <= 5000);
+    CHECK(nl.faces.size() + nd.faces.size() + nw.faces.size() < 10000);
     // 脚底贴地、身高可辨认；三件轮廓不同（奶龙最高、奶蛋最矮）
     const Bounds bn = boundsOf(nl);
     const Bounds bd = boundsOf(nd);
