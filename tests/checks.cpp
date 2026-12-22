@@ -1,7 +1,9 @@
-// 奶家人街区 —— 预设与计算算例（已有基础实现的函数自测）
-// 覆盖：preset 三个实验的改前 / 改后快照与独立复位、recoverUV、inShadow、logRow。
+// 奶家人街区 —— 预设、场景与计算算例（已有实现 + scene 模块自测）
+// 覆盖：preset 三个实验快照与独立复位、recoverUV、inShadow、logRow；
+//       scene：canopy 细分计数、OBJ 读取与材质、buildScene 装配 #1～#9 / 纹理 / 快照放置。
 #include "street.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +26,40 @@ bool nearV3(const V3 &a, const V3 &b, float eps = 1e-4f) {
 
 bool nearRGB(const RGB &a, const RGB &b, float eps = 1e-4f) {
     return nearf(a.r, b.r, eps) && nearf(a.g, b.g, eps) && nearf(a.b, b.b, eps);
+}
+
+bool nearV2(const V2 &a, const V2 &b, float eps = 1e-4f) {
+    return nearf(a.x, b.x, eps) && nearf(a.y, b.y, eps);
+}
+
+struct Bounds {
+    V3 lo{1e9f, 1e9f, 1e9f};
+    V3 hi{-1e9f, -1e9f, -1e9f};
+    V3 center() const {
+        return V3{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    }
+};
+
+Bounds boundsOf(const Mesh &m) {
+    Bounds b;
+    for (const V3 &p : m.positions) {
+        b.lo.x = std::min(b.lo.x, p.x);
+        b.lo.y = std::min(b.lo.y, p.y);
+        b.lo.z = std::min(b.lo.z, p.z);
+        b.hi.x = std::max(b.hi.x, p.x);
+        b.hi.y = std::max(b.hi.y, p.y);
+        b.hi.z = std::max(b.hi.z, p.z);
+    }
+    return b;
+}
+
+const Mesh *findMesh(const Scene &scene, int object) {
+    for (const Mesh &m : scene.meshes) {
+        if (m.object == object) {
+            return &m;
+        }
+    }
+    return nullptr;
 }
 
 #define CHECK(cond)                                                          \
@@ -173,6 +209,256 @@ void checkLogRow() {
     std::filesystem::remove(path, ec);
 }
 
+// ---------------------------------------------------------------- scene 自测
+
+void checkCanopy() {
+    Mesh c8 = canopy(8);
+    CHECK(c8.object == 4);
+    CHECK(c8.faces.size() == 128);          // 8×8 单元 × 2 三角形
+    CHECK(c8.positions.size() == 256);      // 每单元拷贝 4 个角点
+    CHECK(c8.uvs.size() == c8.positions.size());
+    CHECK(c8.normals.size() == c8.positions.size());
+    Mesh c16 = canopy(16);
+    CHECK(c16.faces.size() == 512);         // 16×16 × 2
+    Mesh cLow = canopy(0);                  // 下限保护
+    CHECK(cLow.faces.size() == 2);
+
+    bool valid = true;
+    bool down = true;
+    bool unit = true;
+    const int pCount = static_cast<int>(c8.positions.size());
+    const int tCount = static_cast<int>(c8.uvs.size());
+    const int nCount = static_cast<int>(c8.normals.size());
+    for (const auto &f : c8.faces) {
+        for (const Corner &c : f) {
+            if (c.position < 0 || c.position >= pCount || c.uv < 0 || c.uv >= tCount ||
+                c.normal < 0 || c.normal >= nCount) {
+                valid = false;
+                continue;
+            }
+            const V3 &n = c8.normals[static_cast<std::size_t>(c.normal)];
+            if (n.y >= 0.0f) {
+                down = false;
+            }
+            const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+            if (!nearf(len, 1.0f, 1e-3f)) {
+                unit = false;
+            }
+        }
+    }
+    CHECK(valid);
+    CHECK(down);      // 法线统一朝下，游客从下方可见
+    CHECK(unit);
+
+    const Bounds b = boundsOf(c8);
+    CHECK(nearf(b.lo.x, -5.0f, 0.01f) && nearf(b.hi.x, 5.0f, 0.01f));
+    CHECK(nearf(b.lo.z, -5.2f, 0.01f) && nearf(b.hi.z, -2.0f, 0.01f));
+    CHECK(b.lo.y >= 2.95f - 1e-3f && b.hi.y <= 3.85f + 1e-3f);
+}
+
+void checkLoadObjAssets() {
+    Mesh nl = loadObj("assets/models/nailong.obj", 1);
+    Mesh nd = loadObj("assets/models/naidan.obj", 2);
+    Mesh nw = loadObj("assets/models/naiwa.obj", 3);
+    CHECK(nl.object == 1 && nd.object == 2 && nw.object == 3);
+    CHECK(nl.name == "nailong" && nd.name == "naidan" && nw.name == "naiwa");
+    CHECK(!nl.positions.empty() && nl.faces.size() > 500);
+    CHECK(!nd.positions.empty() && nd.faces.size() > 500);
+    CHECK(!nw.positions.empty() && nw.faces.size() > 500);
+    CHECK(nl.uvs.size() == nl.positions.size() && nl.normals.size() == nl.positions.size());
+    // MTL 反射率：奶龙黄、奶蛋奶白、奶娃粉
+    CHECK(nl.material.albedo.r > 0.8f && nl.material.albedo.g > 0.6f && nl.material.albedo.b < 0.4f);
+    CHECK(nd.material.albedo.r > 0.9f && nd.material.albedo.g > 0.85f && nd.material.albedo.b > 0.7f);
+    CHECK(nw.material.albedo.r > 0.85f && nw.material.albedo.g < 0.75f && nw.material.albedo.b < 0.7f);
+    // 脚底贴地、身高可辨认；三件轮廓不同（奶龙最高、奶蛋最矮）
+    const Bounds bn = boundsOf(nl);
+    const Bounds bd = boundsOf(nd);
+    const Bounds bw = boundsOf(nw);
+    CHECK(nearf(bn.lo.y, 0.0f, 0.02f) && nearf(bd.lo.y, 0.0f, 0.02f) && nearf(bw.lo.y, 0.0f, 0.02f));
+    CHECK(bn.hi.y > 1.8f && bd.hi.y > 1.4f && bw.hi.y > 1.5f);
+    CHECK(bn.hi.y > bd.hi.y + 0.3f);
+    CHECK(nl.faces.size() != nd.faces.size() && nd.faces.size() != nw.faces.size());
+    // 角点索引全部有效
+    bool valid = true;
+    for (const auto &f : nl.faces) {
+        for (const Corner &c : f) {
+            if (c.position < 0 || c.position >= static_cast<int>(nl.positions.size()) ||
+                c.uv < 0 || c.uv >= static_cast<int>(nl.uvs.size()) ||
+                c.normal < 0 || c.normal >= static_cast<int>(nl.normals.size())) {
+                valid = false;
+            }
+        }
+    }
+    CHECK(valid);
+}
+
+void checkLoadObjParser() {
+    // 边界算例：四边形扇形三角化、负索引、同一位置在不同面使用不同 UV、v//vn 省略 UV
+    const std::string path = "checks_obj_tmp.obj";
+    {
+        std::ofstream out(path);
+        out << "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+            << "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+            << "vn 0 0 1\n"
+            << "f 1/1/1 2/2/1 3/3/1 4/4/1\n"     // 四边形 -> 2 个三角形
+            << "f -4/2/1 -3/1/1 -2/4/1\n"      // 负索引 + 与上面不同的 UV
+            << "f 1//1 2//1 3//1\n";           // 省略 UV
+    }
+    Mesh m = loadObj(path, 7);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(m.object == 7);
+    CHECK(m.positions.size() == 4 && m.uvs.size() == 4 && m.normals.size() == 1);
+    CHECK(m.faces.size() == 4);                // 2 + 1 + 1
+    if (m.faces.size() == 4) {
+        // 第一个三角形：位置 0,1,2，UV 0,1,2
+        CHECK(m.faces[0][0].position == 0 && m.faces[0][1].position == 1 && m.faces[0][2].position == 2);
+        CHECK(m.faces[0][0].uv == 0 && m.faces[0][1].uv == 1 && m.faces[0][2].uv == 2);
+        // 负索引面：位置 (-4,-3,-2) -> (0,1,2)，UV 分别为 (1,0,3)
+        CHECK(m.faces[2][0].position == 0 && m.faces[2][1].position == 1 && m.faces[2][2].position == 2);
+        CHECK(m.faces[2][0].uv == 1 && m.faces[2][1].uv == 0 && m.faces[2][2].uv == 3);
+        // 省略 UV 的面：uv 记为 -1，法线索引为 0
+        CHECK(m.faces[3][0].uv == -1 && m.faces[3][0].normal == 0 && m.faces[3][0].position == 0);
+    }
+}
+
+void checkBuildScene() {
+    const State states[] = {
+        preset(0, false), preset(1, false), preset(1, true), preset(2, false),
+        preset(2, true), preset(3, false), preset(3, true),
+    };
+    for (const State &st : states) {
+        Scene sc = buildScene(st, 8);
+        CHECK(sc.meshes.size() == 9);
+        CHECK(sc.textures.size() == 2);
+        for (int id = 1; id <= 9; ++id) {
+            const Mesh *m = findMesh(sc, id);
+            CHECK(m != nullptr);
+            if (m) {
+                CHECK(!m->faces.empty() && !m->positions.empty());
+            }
+        }
+        CHECK(sc.textures[0] && sc.textures[0]->width == 256 && sc.textures[0]->height == 256);
+        CHECK(sc.textures[0] && sc.textures[0]->pixels.size() == 256u * 256u);
+        CHECK(sc.textures[1] && sc.textures[1]->width == 180 && sc.textures[1]->height == 128);
+        CHECK(sc.textures[1] && sc.textures[1]->pixels.size() == 180u * 128u);
+
+        const Mesh *can = findMesh(sc, 4);
+        CHECK(can && can->faces.size() == 128);
+
+        // #5 砖面、#8 招牌各自引用共享纹理
+        const Mesh *plaza = findMesh(sc, 5);
+        const Mesh *sign = findMesh(sc, 8);
+        CHECK(plaza && sign);
+        if (plaza && sign) {
+            CHECK(plaza->material.texture == sc.textures[0]);
+            CHECK(sign->material.texture == sc.textures[1]);
+        }
+
+        // #6 挡板包围盒中心 = state.baffle（实验二改前 1.5 / 改后 2.7；实验三 2.7）
+        const Mesh *baffle = findMesh(sc, 6);
+        CHECK(baffle != nullptr);
+        if (baffle) {
+            CHECK(nearV3(boundsOf(*baffle).center(), st.baffle, 1e-3f));
+        }
+
+        // #7 路灯：灯杆落地，灯头/灯臂覆盖灯位 L
+        const Mesh *lamp = findMesh(sc, 7);
+        CHECK(lamp != nullptr);
+        if (lamp) {
+            const Bounds bl = boundsOf(*lamp);
+            CHECK(nearf(bl.lo.y, 0.0f, 1e-3f));
+            CHECK(bl.lo.x < st.light.x && bl.hi.x > st.light.x + 0.2f);
+            CHECK(bl.lo.z < st.light.z && bl.hi.z > st.light.z);
+            CHECK(bl.hi.y >= st.light.y);
+        }
+
+        // #9 反光墙反射率 = state.wallAlbedo（实验三红 / 蓝）
+        const Mesh *wall = findMesh(sc, 9);
+        CHECK(wall != nullptr);
+        if (wall) {
+            CHECK(nearRGB(wall->material.albedo, st.wallAlbedo));
+        }
+    }
+
+    // #8 条纹招牌：上沿 A / D 的位置与 UV 必须和计划书一致，正面法线朝 +X
+    Scene sc = buildScene(preset(1, true), 8);
+    const Mesh *sign = findMesh(sc, 8);
+    CHECK(sign != nullptr);
+    if (sign) {
+        bool foundA = false;
+        bool foundD = false;
+        bool facing = true;
+        for (const auto &f : sign->faces) {
+            for (const Corner &c : f) {
+                const V3 &p = sign->positions[static_cast<std::size_t>(c.position)];
+                const V2 uv = c.uv >= 0 ? sign->uvs[static_cast<std::size_t>(c.uv)] : V2{};
+                if (nearV3(p, V3{-0.38f, 1.5f, 6.6f}) && nearV2(uv, V2{0.0f, 0.0f})) {
+                    foundA = true;
+                }
+                if (nearV3(p, V3{-0.38f, 1.5f, 5.4f}) && nearV2(uv, V2{1.0f, 0.0f})) {
+                    foundD = true;
+                }
+                if (c.normal >= 0) {
+                    const V3 &n = sign->normals[static_cast<std::size_t>(c.normal)];
+                    if (n.x < 0.99f) {
+                        facing = false;
+                    }
+                }
+            }
+        }
+        CHECK(foundA);
+        CHECK(foundD);
+        CHECK(facing);
+    }
+
+    // 复位后对象编号与名称保持不变
+    const char *names[9] = {
+        "nailong", "naidan", "naiwa", "canopy", "brick-plaza",
+        "baffle", "street-lamp", "stripe-sign", "west-wall",
+    };
+    Scene sc3 = buildScene(preset(3, false), 8);
+    for (int id = 1; id <= 9; ++id) {
+        const Mesh *m = findMesh(sc3, id);
+        CHECK(m != nullptr);
+        if (m) {
+            CHECK(m->name == names[id - 1]);
+        }
+    }
+
+    // 实验二改前 -> 改后：只有 #6 挡板位置改变，其余网格顶点完全相同
+    Scene before2 = buildScene(preset(2, false), 8);
+    Scene after2 = buildScene(preset(2, true), 8);
+    const int unchanged[] = {1, 2, 3, 4, 5, 7, 8, 9};
+    for (int id : unchanged) {
+        const Mesh *mb = findMesh(before2, id);
+        const Mesh *ma = findMesh(after2, id);
+        CHECK(mb && ma && mb->positions.size() == ma->positions.size());
+        if (mb && ma && mb->positions.size() == ma->positions.size()) {
+            bool same = true;
+            for (std::size_t k = 0; k < mb->positions.size(); ++k) {
+                if (!nearV3(mb->positions[k], ma->positions[k])) {
+                    same = false;
+                    break;
+                }
+            }
+            CHECK(same);
+        }
+    }
+    const Mesh *bb = findMesh(before2, 6);
+    const Mesh *ba = findMesh(after2, 6);
+    CHECK(bb && ba);
+    if (bb && ba) {
+        CHECK(nearf(boundsOf(*bb).center().x, 1.5f, 1e-3f));
+        CHECK(nearf(boundsOf(*ba).center().x, 2.7f, 1e-3f));
+    }
+
+    // 雨棚 16 段 -> 512 个三角形
+    Scene sc16 = buildScene(preset(0, false), 16);
+    const Mesh *c16 = findMesh(sc16, 4);
+    CHECK(c16 && c16->faces.size() == 512);
+}
+
 } // namespace
 
 int main() {
@@ -184,6 +470,10 @@ int main() {
     checkRecoverUV();
     checkInShadow();
     checkLogRow();
+    checkCanopy();
+    checkLoadObjAssets();
+    checkLoadObjParser();
+    checkBuildScene();
 
     if (g_failures == 0) {
         std::printf("checks: all passed\n");
