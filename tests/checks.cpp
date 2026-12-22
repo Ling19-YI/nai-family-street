@@ -382,13 +382,35 @@ void checkBuildScene() {
         if (plaza && sign) {
             CHECK(plaza->material.texture == sc.textures[0]);
             CHECK(sign->material.texture == sc.textures[1]);
+            // #5 砖面铺满街区：覆盖雨棚投影、三件展品、灯杆、墙脚、招牌与相机脚下，y=0
+            const Bounds bp = boundsOf(*plaza);
+            CHECK(nearf(bp.lo.y, 0.0f, 1e-4f) && nearf(bp.hi.y, 0.0f, 1e-4f));
+            CHECK(bp.lo.x <= -5.0f && bp.hi.x >= 5.0f);
+            CHECK(bp.lo.z <= -5.2f && bp.hi.z >= 8.4f);
+            // #8 招牌下沿落地（上沿仍为 A/D 的 y=1.5）
+            const Bounds bs = boundsOf(*sign);
+            CHECK(nearf(bs.lo.y, 0.0f, 1e-3f));
+            CHECK(nearf(bs.hi.y, 1.5f, 1e-3f));
         }
 
-        // #6 挡板包围盒中心 = state.baffle（实验二改前 1.5 / 改后 2.7；实验三 2.7）
+        // #6 挡板：板体（y ≥ 1.0 的顶点）包围盒中心 = state.baffle
+        // （实验二改前 1.5 / 改后 2.7；实验三 2.7），支撑杆落地 y=0
         const Mesh *baffle = findMesh(sc, 6);
         CHECK(baffle != nullptr);
         if (baffle) {
-            CHECK(nearV3(boundsOf(*baffle).center(), st.baffle, 1e-3f));
+            Bounds board;
+            for (const V3 &p : baffle->positions) {
+                if (p.y >= 1.0f) {
+                    board.lo.x = std::min(board.lo.x, p.x);
+                    board.lo.y = std::min(board.lo.y, p.y);
+                    board.lo.z = std::min(board.lo.z, p.z);
+                    board.hi.x = std::max(board.hi.x, p.x);
+                    board.hi.y = std::max(board.hi.y, p.y);
+                    board.hi.z = std::max(board.hi.z, p.z);
+                }
+            }
+            CHECK(nearV3(board.center(), st.baffle, 1e-3f));
+            CHECK(nearf(boundsOf(*baffle).lo.y, 0.0f, 1e-3f));
         }
 
         // #7 路灯：灯杆落地，灯头/灯臂覆盖灯位 L
