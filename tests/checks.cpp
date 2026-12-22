@@ -250,6 +250,29 @@ void checkCanopy() {
     CHECK(down);      // 法线统一朝下，游客从下方可见
     CHECK(unit);
 
+    // 面绕序与顶点法线同向：几何法线 (p1-p0)×(p2-p0) 与三个顶点法线之和的点积为正，
+    // 这样流水线按绕序做背面剔除后，从下方仰视仍是正面，雨棚底面不会被剔除。
+    bool wind = true;
+    for (const auto &f : c8.faces) {
+        const V3 &p0 = c8.positions[static_cast<std::size_t>(f[0].position)];
+        const V3 &p1 = c8.positions[static_cast<std::size_t>(f[1].position)];
+        const V3 &p2 = c8.positions[static_cast<std::size_t>(f[2].position)];
+        const V3 &n0 = c8.normals[static_cast<std::size_t>(f[0].normal)];
+        const V3 &n1 = c8.normals[static_cast<std::size_t>(f[1].normal)];
+        const V3 &n2 = c8.normals[static_cast<std::size_t>(f[2].normal)];
+        const float ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
+        const float vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
+        const float gx = uy * vz - uz * vy;
+        const float gy = uz * vx - ux * vz;
+        const float gz = ux * vy - uy * vx;
+        const float d = gx * (n0.x + n1.x + n2.x) + gy * (n0.y + n1.y + n2.y)
+                      + gz * (n0.z + n1.z + n2.z);
+        if (d <= 0.0f) {
+            wind = false;
+        }
+    }
+    CHECK(wind);      // 绕序与法线一致（朝下），从下方仰视为正面
+
     const Bounds b = boundsOf(c8);
     CHECK(nearf(b.lo.x, -5.0f, 0.01f) && nearf(b.hi.x, 5.0f, 0.01f));
     CHECK(nearf(b.lo.z, -5.2f, 0.01f) && nearf(b.hi.z, -2.0f, 0.01f));

@@ -637,14 +637,15 @@ Mesh canopy(int subdivisions) {
     };
 
     // 每个网格单元取相邻四点拆两个三角形；法线朝下，绕序与之匹配
+    // （几何法线 (p1-p0)×(p2-p0) 也朝下，按绕序剔除背面时从下方仰视为正面）
     for (int i = 0; i < sub; ++i) {
         for (int j = 0; j < sub; ++j) {
             const Corner c00 = pushPoint(i, j);
             const Corner c10 = pushPoint(i + 1, j);
             const Corner c11 = pushPoint(i + 1, j + 1);
             const Corner c01 = pushPoint(i, j + 1);
-            m.faces.push_back({c00, c10, c11});
-            m.faces.push_back({c00, c11, c01});
+            m.faces.push_back({c00, c11, c10});
+            m.faces.push_back({c00, c01, c11});
         }
     }
     return m;
