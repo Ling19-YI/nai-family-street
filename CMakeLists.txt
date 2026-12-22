@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
   add_compile_options(/utf-8 /W3)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
 # 核心库：六个模块（不含 main）。测试与主程序共用同一份实现。
@@ -54,6 +55,11 @@ endif()
 # 主程序：找到 GLUT 走窗口入口，否则走控制台降级入口
 add_executable(street src/main.cpp)
 target_link_libraries(street PRIVATE street_core)
+# 运行时资源：把 assets/ 同步到 exe 同目录（双击 exe 时也能按相对路径 assets/ 找到模型与纹理）
+add_custom_command(TARGET street POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:street>/assets"
+  VERBATIM)
 if(STREET_HAS_GLUT)
   target_compile_definitions(street PRIVATE STREET_HAS_GLUT)
   target_include_directories(street PRIVATE "${STREET_GLUT_INCLUDE_DIR}")
@@ -83,6 +89,8 @@ enable_testing()
 add_executable(checks tests/checks.cpp)
 target_link_libraries(checks PRIVATE street_core)
 add_test(NAME checks COMMAND checks)
+# 场景算例用相对路径读取 assets/models 与 assets/textures，固定以仓库根为工作目录
+set_tests_properties(checks PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(interfaces tests/interfaces.cpp)
 target_link_libraries(interfaces PRIVATE street_core)

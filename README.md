@@ -3,8 +3,9 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：工程骨架**。“工程骨架可编译，预设算例和接口链接检查已通过。4 个函数已有基础实现，
-17 个为待实现接口。模型、纹理、交互渲染和实测证据仍需开发。”
+**当前状态：场景与资源已完成（feat/scene）**。scene 模块 3 个函数（`loadObj` / `canopy` / `buildScene`）
+已实现，三件原创低模展品 OBJ 与砖面、条纹两张纹理已入库；其余模块 14 个函数待组员实现，
+渲染、交互与实测记录仍需联调。
 
 ## 目录结构
 
@@ -24,10 +25,12 @@ street/                         仓库根目录
 │   ├── light/light.cpp         光照、阴影与三种着色         任颖
 │   └── trace/trace.cpp         光追、一次回弹与记录         黄邵辉
 ├── assets/
-│   ├── models/                 待放入奶龙、奶蛋、奶娃 OBJ（当前仅占位文件）
-│   └── textures/               待放入砖面与条纹纹理（当前仅占位文件）
+│   ├── models/                 展品 OBJ+MTL：nailong(#1) / naidan(#2) / naiwa(#3)
+│   └── textures/               线性 RGB PPM：brick.ppm(#5 砖面) / stripe.ppm(#8 条纹)
+├── tools/
+│   └── gen_assets.py           占位模型与纹理的生成脚本（可复现，见「场景与资源」）
 ├── tests/
-│   ├── checks.cpp              预设与计算算例
+│   ├── checks.cpp              预设、计算算例与 scene 自测
 │   └── interfaces.cpp          检查 21 个函数能否全部链接
 └── records/
     ├── exp1/report.md          何朗熙主笔，胡梓悦复核
@@ -60,7 +63,7 @@ ctest --test-dir build -C Debug --output-on-failure
 验收命令（复核人重新克隆后独立执行）：
 
 ```bash
-git clone <仓库地址> street && cd street
+git clone https://github.com/Ling19-YI/nai-family-street.git street && cd street
 cmake -S . -B build -A Win32
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
@@ -70,14 +73,14 @@ ctest --test-dir build -C Debug --output-on-failure
 
 | 模块 | 文件 | 负责人 | 函数 | 状态 |
 |---|---|---|---|---|
-| scene | `src/scene/scene.cpp` | 胡智杰 | `loadObj` `canopy` `buildScene` | 待写 |
+| scene | `src/scene/scene.cpp` | 胡智杰 | `loadObj`（已有） `canopy`（已有） `buildScene`（已有） | 3 已有 / 0 待写 |
 | pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform` `clipCull` `cutNear` | 待写 |
 | raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture` `rasterize` | 1 已有 / 2 待写 |
 | tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow` `drawMap` `handleKey` | 1 已有 / 3 待写 |
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap` `direct` `render` | 1 已有 / 3 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest` `oneBounce` `trace` `logRow`（已有） | 1 已有 / 3 待写 |
 
-合计 21 个函数：已有 4 个，待写 17 个。每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
+合计 21 个函数：已有 7 个（scene 3 + 其余 4），待写 14 个。每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
 ## 统一约定
@@ -88,6 +91,33 @@ ctest --test-dir build -C Debug --output-on-failure
   `Image/DepthMap`（任颖、黄邵辉 → 主程序）。
 - 三维计算全部在 CPU 模块内完成；OpenGL/GLUT 只负责窗口、键盘、二维投影与像素输出。
 - 对象编号固定：#1 奶龙、#2 奶蛋、#3 奶娃、#4 雨棚、#5 砖纹广场、#6 挡板、#7 路灯、#8 条纹招牌、#9 反光墙。
+
+## 场景与资源（scene，胡智杰）
+
+三件展品 OBJ 与两张纹理都是 **原创占位资源**，由 `python tools/gen_assets.py` 程序化生成
+（没有从网上抓取受版权/许可限制的第三方模型；若之后换成精修模型，保持文件名、对象编号与脚底原点不变即可）。
+纹理为 PPM(P6) 文件，按约定直接存**线性 RGB**（0..255 → 0..1，不做 gamma 编码）；模型为 OBJ + MTL（`Kd/Ks/Ns`）。
+
+| 编号 | 文件 / 生成方式 | 展位（世界坐标，m） | 说明 |
+|---|---|---|---|
+| #1 奶龙 | `assets/models/nailong.obj`（黄色） | 平移 (-3.0, 0, -3.4) | 圆胖小龙：双角、尾巴、短手短脚；脚底 y=0，面朝 +Z |
+| #2 奶蛋 | `assets/models/naidan.obj`（奶白） | 平移 (0.0, 0, -4.1) | 蛋形身体（上窄下宽）+ 小脸 + 头顶小尖 |
+| #3 奶娃 | `assets/models/naiwa.obj`（粉色） | 平移 (3.0, 0, -3.4) | 大头娃娃 + 两个小揪揪 + 小身子 |
+| #4 雨棚 | `canopy(subdivisions)` 生成 | 覆盖 x∈[-5,5]、z∈[-5.2,-2.0]，y∈[2.95,3.85] | 4×4 控制点双三次 Bézier 波浪曲面；法线统一**朝下**；8 段 = 128 三角形，16 段 = 512 |
+| #5 砖纹广场 | `makePlaza` | y=0，x,z∈[-2.5,2.5] | 法线 +Y；UV 平铺 3×3；共享 `brick.ppm`（256×256，可平铺） |
+| #6 挡板 | `makeBaffle(state.baffle)` | 中心 = `state.baffle`（B / B′） | 轴对齐长方体：半长 (0.03, 0.45, 0.32)，即 0.06×0.9×0.64 m |
+| #7 路灯 | `makeLamp(state.light)` | 灯杆底 (L.x, 0, L.z)，灯头中心 (L.x+0.30, L.y+0.04, L.z) | 灯位 L 本身不被灯杆/灯头几何遮挡（阴影图中心深度 2.5 → 5 的预测成立） |
+| #8 条纹招牌 | `makeSign` | 平面 x=-0.38，y∈[0.55,1.5]，z∈[5.4,6.6] | 法线 +X；上沿 **A(-0.38,1.5,6.6) UV(0,0) → D(-0.38,1.5,5.4) UV(1,0)**；共享 `stripe.ppm`（180×128，9 条竖条纹，u=0.5 位于黄色条纹中央） |
+| #9 反光墙 R | `makeWall(state.wallAlbedo)` | 平面 x=-2，y∈[0,3]，z∈[-2.5,1.5] | 法线 +X；反射率 = `state.wallAlbedo`（实验三红/蓝切换）；Q(-2,1,-0.7) 在墙面上 |
+
+实验一自测：招牌上沿 A→D 共 1.2 m，z=6.0 处 u=(6.6-6.0)/1.2=0.5，v=0，与计划书 I 点 UV=(0.5,0) 一致。
+
+- **资源路径**：`loadObj(path, id)` 按传入路径读取 OBJ/MTL；`buildScene` 自动在 `STREET_ASSETS_DIR` 环境变量、
+  `assets`、`../assets`、`../../assets`、`../../../assets` 中定位资源目录；CMake 构建后会把 `assets/` 复制到
+  `street.exe` 同目录，所以双击运行、ctest（工作目录固定为仓库根）、从仓库根运行都能找到资源。
+- **重新生成资源**：`python tools/gen_assets.py`（纯标准库；输出三组 OBJ/MTL 与两张 PPM）。
+- **扩展提示**：`loadObj` 支持 `v/vt/vn/f`、`f v/vt/vn`、`f v//vn`、`f v`、负索引（相对末尾）、多边形扇形三角化、
+  `mtllib`/`usemtl`（取首个材质）与 `map_Kd`（仅 `.ppm`）；UV、法线索引缺失时记为 -1。
 
 ## 按键（现场演示）
 

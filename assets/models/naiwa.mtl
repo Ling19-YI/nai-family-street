@@ -1,0 +1,7 @@
+# 奶家人街区原创占位材质（tools/gen_assets.py 生成）
+newmtl naiwa
+Ka 0.10 0.10 0.10
+Kd 0.9500 0.6200 0.5500
+Ks 0.2000 0.1600 0.1500
+Ns 20.0
+illum 2
