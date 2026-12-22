@@ -353,33 +353,44 @@ V3 canopyNormal(float u, float v) {
 // #5～#9 按快照生成的程序化网格
 // ---------------------------------------------------------------------------
 
-// #5 砖纹广场：y=0 的水平矩形 x,z ∈ [-2.5, 2.5]，UV 平铺 3×3，法线 +Y
+// #5 砖纹铺地：y=0 的水平矩形 x∈[-5.2,5.2]、z∈[-5.6,8.4]，覆盖步行街与广场
+//    （南口招牌、三件展品、雨棚投影、灯杆、反光墙脚和 S/C0 相机脚下都有砖面），
+//    UV 按每 5/3 m 平铺一格（与原 5×5 广场 3×3 的密度一致），法线 +Y。
+//    P=(0,0,0) 在其上，作为实验二的接影面 T₁。
 Mesh makePlaza(const std::shared_ptr<const Texture> &brick) {
     Mesh m;
     m.object = 5;
     m.name = "brick-plaza";
     m.material = makeMaterial(RGB{1.0f, 1.0f, 1.0f}, RGB{0.08f, 0.08f, 0.08f}, 8.0f, brick);
-    const float half = 2.5f;
-    const float tile = 3.0f;
+    const float x0 = -5.2f;
+    const float x1 = 5.2f;
+    const float z0 = -5.6f;
+    const float z1 = 8.4f;
+    const float perMeter = 3.0f / 5.0f;              // 每米 0.6 个 UV 单位 → 每格 5/3 m
+    const float uMax = (x1 - x0) * perMeter;         // 6.24
+    const float vMax = (z1 - z0) * perMeter;         // 8.4
     const V3 p[4] = {
-        V3{-half, 0.0f, half},
-        V3{half, 0.0f, half},
-        V3{half, 0.0f, -half},
-        V3{-half, 0.0f, -half},
+        V3{x0, 0.0f, z1},
+        V3{x1, 0.0f, z1},
+        V3{x1, 0.0f, z0},
+        V3{x0, 0.0f, z0},
     };
-    const V2 uv[4] = {{0.0f, 0.0f}, {tile, 0.0f}, {tile, tile}, {0.0f, tile}};
+    const V2 uv[4] = {{0.0f, 0.0f}, {uMax, 0.0f}, {uMax, vMax}, {0.0f, vMax}};
     const V3 n[4] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
     addQuadAuto(m, p, uv, n);
     return m;
 }
 
-// #6 挡板：竖直小长方体，中心 = state.baffle（B / B′），板面朝 X（厚 0.06m）
+// #6 挡板：竖直小长方体，板体中心 = state.baffle（B / B′），板面朝 X（厚 0.06m）；
+//    板底接一根细支撑杆落地（杆在板正下方，不挡 L→P 的灯光路径）。
 Mesh makeBaffle(const V3 &center) {
     Mesh m;
     m.object = 6;
     m.name = "baffle";
     m.material = makeMaterial(RGB{0.42f, 0.44f, 0.50f}, RGB{0.15f, 0.15f, 0.16f}, 16.0f);
     addBox(m, center, V3{0.03f, 0.45f, 0.32f});
+    addCylinder(m, V3{center.x, 0.0f, center.z},
+                V3{center.x, std::max(0.0f, center.y - 0.45f), center.z}, 0.02f, 8);
     return m;
 }
 
@@ -397,8 +408,9 @@ Mesh makeLamp(const V3 &L) {
     return m;
 }
 
-// #8 条纹招牌：平面 x=-0.38，朝 +X；上沿 A(-0.38,1.5,6.6) -> D(-0.38,1.5,5.4)，
-//    UV 自 A(0,0) 到 D(1,0)，下沿 y=0.55。实验一交点 I 位于 z=6.0，u=(6.6-6.0)/1.2=0.5。
+// #8 条纹招牌：落地竖直平面 x=-0.38，朝 +X；上沿 A(-0.38,1.5,6.6) -> D(-0.38,1.5,5.4)，
+//    UV 自 A(0,0) 到 D(1,0)，下沿落地 y=0、UV 自 (0,1) 到 (1,1)。
+//    实验一交点 I 位于 z=6.0，u=(6.6-6.0)/1.2=0.5。
 Mesh makeSign(const std::shared_ptr<const Texture> &stripe) {
     Mesh m;
     m.object = 8;
@@ -406,7 +418,7 @@ Mesh makeSign(const std::shared_ptr<const Texture> &stripe) {
     m.material = makeMaterial(RGB{1.0f, 1.0f, 1.0f}, RGB{0.10f, 0.10f, 0.10f}, 12.0f, stripe);
     const float x = -0.38f;
     const float top = 1.5f;
-    const float bottom = 0.55f;
+    const float bottom = 0.0f;
     const V3 p[4] = {
         V3{x, top, 6.6f},     // A 上沿近端，UV(0,0)
         V3{x, bottom, 6.6f},
