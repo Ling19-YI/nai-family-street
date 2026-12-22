@@ -103,7 +103,7 @@ ctest --test-dir build -C Debug --output-on-failure
 | 编号 | 文件 / 生成方式 | 展位（世界坐标，m） | 说明 |
 |---|---|---|---|
 | #1 奶龙 | `assets/models/nailong.obj`（Naiwa Hub `dragon.glb`，减面 2467 面） | 平移 (-3.0, 0, -3.4) | 高 2.10 m，面朝 +Z，脚底 y=0；贴图 `nailong.ppm`（512×512） |
-| #2 奶蛋 | `assets/models/naidan.obj`（Naiwa Hub `egg.glb`，减面 3372 面） | 平移 (0.0, 0, -4.1) | 高 1.65 m，面朝 +Z，脚底 y=0；贴图 `naidan.ppm`（512×341） |
+| #2 奶蛋 | `assets/models/naidan.obj`（Naiwa Hub `egg.glb`，减面 3372 面） | 平移 (0.0, 0, -4.1) | 高 1.65 m，面朝 +Z，脚底 y=0；贴图 `naidan.ppm`（512×341）；`buildScene` 另调用 `appendUmbrella` 在蛋右侧追加一把黑色手持雨伞（232 面：8 骨波浪伞面双面 + 伞杆 + J 形把手，伞顶 2.46 m，伞面半径 0.85 m；UV 全部指向贴图右侧瞳孔的纯黑像素 (472,65)，共用奶蛋材质） |
 | #3 奶娃 | `assets/models/naiwa.obj`（Naiwa Hub 奶蛙 `frog.glb`，减面 2104 面） | 平移 (3.0, 0, -3.4) | 高 1.85 m，面朝 +Z，脚底 y=0；贴图 `naiwa.ppm`（512×512） |
 | #4 雨棚 | `canopy(subdivisions)` 生成 | 覆盖 x∈[-5,5]、z∈[-5.2,-2.0]，y∈[2.95,3.85] | 4×4 控制点双三次 Bézier 波浪曲面；法线统一**朝下**；8 段 = 128 三角形，16 段 = 512 |
 | #5 砖纹广场 | `makePlaza` | y=0，x∈[-5.2,5.2]，z∈[-5.6,8.4]（铺满步行街与广场） | 法线 +Y；覆盖招牌、三件展品、雨棚投影、灯杆、墙脚、S 与 C0 脚下；UV 按每 5/3 m 平铺一格（u 0→6.24，v 0→8.4）；共享 `brick.ppm`（256×256，可平铺） |
@@ -121,7 +121,8 @@ ctest --test-dir build -C Debug --output-on-failure
   - 两张场景纹理：`python tools/gen_textures.py`（纯标准库）。
   - 展品模型：`python tools/glb_to_obj.py <input.glb> assets/models/<name> <目标高度m> --grid <N> --max-tex 512`
     （需要 ffmpeg 解码 GLB 内嵌 JPEG/PNG；`--grid 0` 为不减面，减面档位与来源见 `assets/models/NOTICE.md`）。
-  - 三件展品总面数 7,943（整场景约 8.3k 三角形），这是为 CPU 光追（320×240 + 一次回弹）留的预算，换模型时别失控。
+  - 三件展品 OBJ 合计 7,943 面，加上 #2 奶蛋的黑色雨伞（`appendUmbrella`，232 面）后整场景约 8.5k 三角形，
+    这是为 CPU 光追（320×240 + 一次回弹）留的预算，换模型时别失控。
 - **扩展提示**：`loadObj` 支持 `v/vt/vn/f`、`f v/vt/vn`、`f v//vn`、`f v`、负索引（相对末尾）、多边形扇形三角化、
   `mtllib`/`usemtl`（取首个材质）与 `map_Kd`（仅 `.ppm`）；UV、法线索引缺失时记为 -1。
 
