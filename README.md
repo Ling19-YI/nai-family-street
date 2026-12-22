@@ -4,8 +4,8 @@
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
 **当前状态：场景与资源已完成（feat/scene）**。scene 模块 3 个函数（`loadObj` / `canopy` / `buildScene`）
-已实现，三件原创低模展品 OBJ 与砖面、条纹两张纹理已入库；其余模块 14 个函数待组员实现，
-渲染、交互与实测记录仍需联调。
+已实现；三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹
+两张程序纹理已入库；其余模块 14 个函数待组员实现，渲染、交互与实测记录仍需联调。
 
 ## 目录结构
 
@@ -25,10 +25,11 @@ street/                         仓库根目录
 │   ├── light/light.cpp         光照、阴影与三种着色         任颖
 │   └── trace/trace.cpp         光追、一次回弹与记录         黄邵辉
 ├── assets/
-│   ├── models/                 展品 OBJ+MTL：nailong(#1) / naidan(#2) / naiwa(#3)
+│   ├── models/                 展品 OBJ+MTL+PPM：nailong(#1) / naidan(#2) / naiwa(#3) + NOTICE.md
 │   └── textures/               线性 RGB PPM：brick.ppm(#5 砖面) / stripe.ppm(#8 条纹)
 ├── tools/
-│   └── gen_assets.py           占位模型与纹理的生成脚本（可复现，见「场景与资源」）
+│   ├── gen_textures.py         两张程序纹理生成器（brick / stripe）
+│   └── glb_to_obj.py           Naiwa Hub GLB → 单材质 OBJ/PPM + 顶点聚类减面工具
 ├── tests/
 │   ├── checks.cpp              预设、计算算例与 scene 自测
 │   └── interfaces.cpp          检查 21 个函数能否全部链接
@@ -94,15 +95,16 @@ ctest --test-dir build -C Debug --output-on-failure
 
 ## 场景与资源（scene，胡智杰）
 
-三件展品 OBJ 与两张纹理都是 **原创占位资源**，由 `python tools/gen_assets.py` 程序化生成
-（没有从网上抓取受版权/许可限制的第三方模型；若之后换成精修模型，保持文件名、对象编号与脚底原点不变即可）。
-纹理为 PPM(P6) 文件，按约定直接存**线性 RGB**（0..255 → 0..1，不做 gamma 编码）；模型为 OBJ + MTL（`Kd/Ks/Ns`）。
+三件展品模型取自 Naiwa Hub 社区站（<https://naiwahub.com/zh/assets>）的角色 GLB，经 `tools/glb_to_obj.py`
+转成本项目要的单材质 OBJ + MTL + PPM 并减面；来源、许可提示与转换参数见 `assets/models/NOTICE.md`。
+两张场景纹理（`brick.ppm`、`stripe.ppm`）是原创程序纹理，由 `python tools/gen_textures.py` 生成。
+所有 PPM 都按约定直接存**线性 RGB**（0..255 → 0..1，不做 gamma 编码）；模型为 OBJ + MTL（`Kd/Ks/Ns` + `map_Kd`）。
 
 | 编号 | 文件 / 生成方式 | 展位（世界坐标，m） | 说明 |
 |---|---|---|---|
-| #1 奶龙 | `assets/models/nailong.obj`（黄色） | 平移 (-3.0, 0, -3.4) | 圆胖小龙：双角、尾巴、短手短脚；脚底 y=0，面朝 +Z |
-| #2 奶蛋 | `assets/models/naidan.obj`（奶白） | 平移 (0.0, 0, -4.1) | 蛋形身体（上窄下宽）+ 小脸 + 头顶小尖 |
-| #3 奶娃 | `assets/models/naiwa.obj`（粉色） | 平移 (3.0, 0, -3.4) | 大头娃娃 + 两个小揪揪 + 小身子 |
+| #1 奶龙 | `assets/models/nailong.obj`（Naiwa Hub `dragon.glb`，减面 2467 面） | 平移 (-3.0, 0, -3.4) | 高 2.10 m，面朝 +Z，脚底 y=0；贴图 `nailong.ppm`（512×512） |
+| #2 奶蛋 | `assets/models/naidan.obj`（Naiwa Hub `egg.glb`，减面 3372 面） | 平移 (0.0, 0, -4.1) | 高 1.65 m，面朝 +Z，脚底 y=0；贴图 `naidan.ppm`（512×341） |
+| #3 奶娃 | `assets/models/naiwa.obj`（Naiwa Hub 奶蛙 `frog.glb`，减面 2104 面） | 平移 (3.0, 0, -3.4) | 高 1.85 m，面朝 +Z，脚底 y=0；贴图 `naiwa.ppm`（512×512） |
 | #4 雨棚 | `canopy(subdivisions)` 生成 | 覆盖 x∈[-5,5]、z∈[-5.2,-2.0]，y∈[2.95,3.85] | 4×4 控制点双三次 Bézier 波浪曲面；法线统一**朝下**；8 段 = 128 三角形，16 段 = 512 |
 | #5 砖纹广场 | `makePlaza` | y=0，x,z∈[-2.5,2.5] | 法线 +Y；UV 平铺 3×3；共享 `brick.ppm`（256×256，可平铺） |
 | #6 挡板 | `makeBaffle(state.baffle)` | 中心 = `state.baffle`（B / B′） | 轴对齐长方体：半长 (0.03, 0.45, 0.32)，即 0.06×0.9×0.64 m |
@@ -115,7 +117,11 @@ ctest --test-dir build -C Debug --output-on-failure
 - **资源路径**：`loadObj(path, id)` 按传入路径读取 OBJ/MTL；`buildScene` 自动在 `STREET_ASSETS_DIR` 环境变量、
   `assets`、`../assets`、`../../assets`、`../../../assets` 中定位资源目录；CMake 构建后会把 `assets/` 复制到
   `street.exe` 同目录，所以双击运行、ctest（工作目录固定为仓库根）、从仓库根运行都能找到资源。
-- **重新生成资源**：`python tools/gen_assets.py`（纯标准库；输出三组 OBJ/MTL 与两张 PPM）。
+- **重新生成 / 替换资源**：
+  - 两张场景纹理：`python tools/gen_textures.py`（纯标准库）。
+  - 展品模型：`python tools/glb_to_obj.py <input.glb> assets/models/<name> <目标高度m> --grid <N> --max-tex 512`
+    （需要 ffmpeg 解码 GLB 内嵌 JPEG/PNG；`--grid 0` 为不减面，减面档位与来源见 `assets/models/NOTICE.md`）。
+  - 三件展品总面数 7,943（整场景约 8.3k 三角形），这是为 CPU 光追（320×240 + 一次回弹）留的预算，换模型时别失控。
 - **扩展提示**：`loadObj` 支持 `v/vt/vn/f`、`f v/vt/vn`、`f v//vn`、`f v`、负索引（相对末尾）、多边形扇形三角化、
   `mtllib`/`usemtl`（取首个材质）与 `map_Kd`（仅 `.ppm`）；UV、法线索引缺失时记为 -1。
 

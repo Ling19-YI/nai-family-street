@@ -3,7 +3,8 @@
 //
 // 资源根目录解析顺序：环境变量 STREET_ASSETS_DIR -> 当前目录 / 上级目录中的 assets/。
 // 构建后 CMake 会把 assets/ 复制到 street.exe 同目录，双击运行即可找到。
-// 纹理为线性 RGB 的 PPM(P6) 文件，由 tools/gen_assets.py 生成；模型为 OBJ + MTL。
+// 纹理全部为线性 RGB 的 PPM(P6)：场景两张由 tools/gen_textures.py 生成，
+// 展品模型（OBJ+MTL+PPM）由 tools/glb_to_obj.py 从 Naiwa Hub GLB 转换减面，来源见 assets/models/NOTICE.md。
 #include "street.hpp"
 
 #include <algorithm>

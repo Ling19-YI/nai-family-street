@@ -1,7 +1,8 @@
-# 奶家人街区原创占位材质（tools/gen_assets.py 生成）
+# naidan <- Naiwa Hub (NaiDan · satin golden shell)；转换/减面：tools/glb_to_obj.py
 newmtl naidan
 Ka 0.10 0.10 0.10
-Kd 0.9600 0.9100 0.7800
-Ks 0.1600 0.1500 0.1300
-Ns 16.0
+Kd 1.0 1.0 1.0
+Ks 0.16 0.16 0.16
+Ns 24.0
 illum 2
+map_Kd naidan.ppm
