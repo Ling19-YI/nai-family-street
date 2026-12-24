@@ -1,11 +1,218 @@
 // 奶家人街区 —— 相机漫游与二维导航（04 陈方卓）
-// 职责：按路线生成相机、预设实验前后快照、小地图绘制与按键处理。
+// 职责：按路线生成相机（follow）、预设实验前后快照（preset）、小地图绘制（drawMap）与按键处理（handleKey）。
+//
+// 模块输入输出（抽问要点）：
+//   输入：路线参数 t（0..1，来自 State::tourT）、State（相机/挡板/灯/实验号）、Image 帧缓冲。
+//   输出：Camera（位置 + 注视点 + 投影参数）、直接改写 frame 像素的二维叠加层、改写 State 的按键结果。
+//   三维计算一律不做：这里只产生相机参数和二维图元，真正的变换/光栅在 pipeline / raster / light。
 #include "street.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace street {
 
+namespace {
+
+// ---------------------------------------------------------------------------
+// 路线常量（与计划书第 1、2 页一致）
+//   C0 南口 (0,1.5,8) → 直行 → S 停驻点 (0,1.5,4)，两段共线
+//   之后接两段三次 Bézier：先绕到西侧橱窗前，再横向绕到东侧终点
+// ---------------------------------------------------------------------------
+const V3 kC0{0.0f, 1.5f, 8.0f};          // 入口
+const V3 kS{0.0f, 1.5f, 4.0f};           // 停驻点 S
+const V3 kP{0.0f, 0.0f, 0.0f};           // 停驻时注视的砖面点 P
+const V3 kStand{0.0f, 1.3f, -3.7f};      // 三件展品之间（绕行时的注视点）
+const V3 kWest{-4.2f, 1.5f, -2.0f};      // 西侧转折点
+const V3 kGoal{4.6f, 1.5f, -4.1f};       // 东侧终点
+
+// 单段路径：line 为真时只用 p0→p3 直线，否则为三次 Bézier
+struct Seg {
+    V3 p0, p1, p2, p3;
+    bool line = false;
+};
+
+inline V3 add(V3 a, V3 b) { return V3{a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline V3 sub(V3 a, V3 b) { return V3{a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline V3 mul(V3 a, float s) { return V3{a.x * s, a.y * s, a.z * s}; }
+inline float dist3(V3 a, V3 b) {
+    const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+inline float smoothstep(float e0, float e1, float x) {
+    if (e1 <= e0) return x >= e1 ? 1.0f : 0.0f;
+    const float u = clamp01((x - e0) / (e1 - e0));
+    return u * u * (3.0f - 2.0f * u);          // 3u²-2u³，两端导数为 0，避免转向突跳
+}
+
+inline V3 mix3(V3 a, V3 b, float w) { return add(a, mul(sub(b, a), w)); }
+
+// 三次 Bézier 求值：B(u) = (1-u)³P0 + 3(1-u)²u P1 + 3(1-u)u² P2 + u³P3
+V3 evalSeg(const Seg &s, float u) {
+    if (s.line) return mix3(s.p0, s.p3, u);
+    const float v = 1.0f - u;
+    const float b0 = v * v * v;
+    const float b1 = 3.0f * v * v * u;
+    const float b2 = 3.0f * v * u * u;
+    const float b3 = u * u * u;
+    return V3{b0 * s.p0.x + b1 * s.p1.x + b2 * s.p2.x + b3 * s.p3.x,
+              b0 * s.p0.y + b1 * s.p1.y + b2 * s.p2.y + b3 * s.p3.y,
+              b0 * s.p0.z + b1 * s.p1.z + b2 * s.p2.z + b3 * s.p3.z};
+}
+
+// ---------------------------------------------------------------------------
+// 弧长参数化：把全局 t 均匀映射到路程，避免 Bézier 上"走走停停"
+// 每段采样 kSamples 步，记录段内累计弧长；查表时先定位段，再在段内线性反查 u。
+// ---------------------------------------------------------------------------
+constexpr int kSamples = 64;
+
+struct RouteData {
+    std::vector<Seg> segs;
+    std::vector<std::vector<float>> local;   // local[i][k]：第 i 段第 k 个采样点的段内弧长
+    std::vector<float> cum;                  // cum[i]：第 i 段起点的全程弧长
+    float total = 0.0f;
+};
+
+RouteData buildRoute() {
+    RouteData r;
+    r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段
+    r.segs.push_back(Seg{kS, V3{-2.6f, 1.5f, 3.0f}, V3{-4.4f, 1.5f, 0.6f}, kWest, false});
+    r.segs.push_back(Seg{kWest, V3{-4.2f, 1.5f, -4.6f}, V3{1.2f, 1.5f, -4.9f}, kGoal, false});
+
+    r.cum.push_back(0.0f);
+    for (const Seg &s : r.segs) {
+        std::vector<float> len(kSamples + 1, 0.0f);
+        V3 prev = evalSeg(s, 0.0f);
+        for (int k = 1; k <= kSamples; ++k) {
+            const V3 cur = evalSeg(s, static_cast<float>(k) / kSamples);
+            len[k] = len[k - 1] + dist3(prev, cur);
+            prev = cur;
+        }
+        r.total += len[kSamples];
+        r.local.push_back(std::move(len));
+        r.cum.push_back(r.total);
+    }
+    return r;
+}
+
+const RouteData &routeData() {
+    static const RouteData r = buildRoute();     // 只算一次
+    return r;
+}
+
+// 全程弧长 d → 段号 + 段内参数 u
+void locate(const RouteData &r, float d, int &seg, float &u) {
+    seg = 0;
+    while (seg + 1 < static_cast<int>(r.segs.size()) && d > r.cum[seg + 1]) ++seg;
+    const float sLoc = d - r.cum[seg];
+    const std::vector<float> &L = r.local[seg];
+    int k = 0;
+    while (k + 1 < static_cast<int>(L.size()) && sLoc > L[k + 1]) ++k;
+    const float span = L[k + 1] - L[k];
+    const float frac = span > 1e-6f ? clamp01((sLoc - L[k]) / span) : 0.0f;
+    u = (static_cast<float>(k) + frac) / static_cast<float>(kSamples);
+}
+
+// ---------------------------------------------------------------------------
+// 二维绘图小工具（只写 Image::pixels，不依赖 GL）
+// ---------------------------------------------------------------------------
+struct Box { float x0, y0, x1, y1; };
+
+void plot(Image &img, int x, int y, const RGB &c, float alpha = 1.0f) {
+    if (x < 0 || y < 0 || x >= img.width || y >= img.height) return;
+    RGB &dst = img.at(x, y);
+    dst.r = dst.r * (1.0f - alpha) + c.r * alpha;
+    dst.g = dst.g * (1.0f - alpha) + c.g * alpha;
+    dst.b = dst.b * (1.0f - alpha) + c.b * alpha;
+}
+
+void fillBox(Image &img, const Box &b, const RGB &c, float alpha) {
+    const int x0 = std::max(0, static_cast<int>(b.x0));
+    const int x1 = std::min(img.width - 1, static_cast<int>(b.x1));
+    const int y0 = std::max(0, static_cast<int>(b.y0));
+    const int y1 = std::min(img.height - 1, static_cast<int>(b.y1));
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) plot(img, x, y, c, alpha);
+}
+
+// Cohen–Sutherland 区域编码：位 1 左、2 右、4 下、8 上
+int outCode(const Box &b, float x, float y) {
+    int code = 0;
+    if (x < b.x0) code |= 1;
+    else if (x > b.x1) code |= 2;
+    if (y < b.y0) code |= 4;
+    else if (y > b.y1) code |= 8;
+    return code;
+}
+
+// 线段先裁到小地图矩形内再画；完全在外的直接丢弃（对应"裁去视窗外线段"）
+bool clipLine(const Box &b, float &x0, float &y0, float &x1, float &y1) {
+    int c0 = outCode(b, x0, y0);
+    int c1 = outCode(b, x1, y1);
+    for (int guard = 0; guard < 8; ++guard) {
+        if ((c0 | c1) == 0) return true;         // 全在内部
+        if ((c0 & c1) != 0) return false;        // 同侧，全在外
+        const int c = c0 ? c0 : c1;
+        float x = 0.0f, y = 0.0f;
+        if (c & 8) { y = b.y0; x = x0 + (x1 - x0) * (b.y0 - y0) / (y1 - y0); }
+        else if (c & 4) { y = b.y1; x = x0 + (x1 - x0) * (b.y1 - y0) / (y1 - y0); }
+        else if (c & 2) { x = b.x1; y = y0 + (y1 - y0) * (b.x1 - x0) / (x1 - x0); }
+        else { x = b.x0; y = y0 + (y1 - y0) * (b.x0 - x0) / (x1 - x0); }
+        if (c == c0) { x0 = x; y0 = y; c0 = outCode(b, x0, y0); }
+        else { x1 = x; y1 = y; c1 = outCode(b, x1, y1); }
+    }
+    return true;
+}
+
+// DDA 画线（先裁剪后逐点写入），w 为线宽（像素）
+void drawLine(Image &img, const Box &box, float x0, float y0, float x1, float y1,
+              const RGB &c, float alpha = 1.0f, int w = 1) {
+    if (!clipLine(box, x0, y0, x1, y1)) return;
+    const float dx = x1 - x0, dy = y1 - y0;
+    const int steps = static_cast<int>(std::max(std::fabs(dx), std::fabs(dy)));
+    const int r = w > 1 ? (w - 1) / 2 : 0;
+    auto stamp = [&](int px, int py) {
+        for (int oy = -r; oy <= r; ++oy)
+            for (int ox = -r; ox <= r; ++ox) plot(img, px + ox, py + oy, c, alpha);
+    };
+    if (steps == 0) { stamp(static_cast<int>(x0), static_cast<int>(y0)); return; }
+    for (int i = 0; i <= steps; ++i) {
+        const float t = static_cast<float>(i) / steps;
+        stamp(static_cast<int>(x0 + dx * t + 0.5f), static_cast<int>(y0 + dy * t + 0.5f));
+    }
+}
+
+void drawCircle(Image &img, float cx, float cy, float r, const RGB &c, float alpha = 1.0f) {
+    const int n = std::max(12, static_cast<int>(r * 6.0f));
+    float px = cx + r, py = cy;
+    for (int i = 1; i <= n; ++i) {
+        const float a = 6.2831853f * static_cast<float>(i) / n;
+        const float nx = cx + r * std::cos(a);
+        const float ny = cy + r * std::sin(a);
+        drawLine(img, Box{cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1}, px, py, nx, ny, c, alpha);
+        px = nx; py = ny;
+    }
+}
+
+// 世界俯视坐标 → 小地图像素坐标（北 = -Z 在图上方，东 = +X 在右）
+struct MapFrame {
+    Box box;
+    float scaleX = 1.0f, scaleY = 1.0f, originX = 0.0f, originY = 0.0f;
+
+    float px(float x) const { return originX + (x + 5.2f) * scaleX; }
+    float py(float z) const { return originY + (z + 5.6f) * scaleY; }
+};
+
+} // namespace
+
+// ===========================================================================
+// preset：三个实验的改前 / 改后快照（骨架自带实现，保持不动）
+// ===========================================================================
 State preset(int experiment, bool after) {
-    // 已有基础实现：每次从默认状态（C0 水平看向 -Z、Phong、640×480）开始，避免串用上一次设置。
+    // 每次从默认状态（C0 水平看向 -Z、Phong、640×480）开始，避免串用上一次设置。
     State s;
     switch (experiment) {
     case 1:
@@ -44,32 +251,162 @@ State preset(int experiment, bool after) {
     return s;
 }
 
+// ===========================================================================
+// follow：按路线参数 t 生成相机
+// ===========================================================================
 Camera follow(float t) {
-    (void)t;
-    // TODO(陈方卓): 入口直行段 C0 -> C1 -> S 采用共线控制点，之后接分段 Bézier 曲线；
-    // 到 S 后看向 P，再绕至展台。返回该 t 处的相机（位置、target、up 等）。
-    return Camera{};
+    const RouteData &r = routeData();
+
+    // 1) t 映射为全程弧长，再定位到具体段与段内参数 u
+    const float d = clamp01(t) * r.total;
+    int seg = 0;
+    float u = 0.0f;
+    locate(r, d, seg, u);
+
+    Camera cam;
+    cam.position = evalSeg(r.segs[seg], u);
+
+    // 2) 视线方向：
+    //    直行段保持水平看向 -Z；过 S 后先平滑转到 P（砖面），再平滑转到展台中心
+    const float sS = r.cum[1];                                   // S 处的弧长
+    const V3 straight = add(cam.position, V3{0.0f, 0.0f, -1.0f});
+    if (d <= sS) {
+        cam.target = straight;
+    } else {
+        const float uu = (r.total - sS) > 1e-6f ? (d - sS) / (r.total - sS) : 0.0f;
+        const float wLookP = smoothstep(0.0f, 0.12f, uu);        // 0→1：转看 P
+        const float wStand = smoothstep(0.45f, 1.0f, uu);        // 0→1：转看展台
+        cam.target = mix3(mix3(straight, kP, wLookP), kStand, wStand);
+    }
+
+    // 3) 投影参数保持统一约定（60° / 4:3 / 近 1 / 远 40），不在这里改
+    cam.up = V3{0.0f, 1.0f, 0.0f};
+    return cam;
 }
 
+// ===========================================================================
+// drawMap：把街道边界、路线、相机位置与朝向画到右下角小地图
+// ===========================================================================
 void drawMap(Image &frame, const State &state) {
-    (void)frame;
-    (void)state;
-    // TODO(陈方卓): 把街道边界、路线、相机位置与朝向映射到小地图（俯视图），
-    // 用线段、圆、填充等二维图元叠加到 frame 右下角，超出视窗的线段先裁剪再画。
-    // 同步显示当前位置、朝向和路线。H 回到 S 后标记应落在 S。
+    if (frame.width < 300 || frame.height < 280) return;   // 帧太小或为空（控制台降级）直接跳过
+
+    // 小地图：按世界宽高比贴合，放右下角
+    const float worldW = 10.4f, worldH = 14.0f;            // x∈[-5.2,5.2]，z∈[-5.6,8.4]
+    const float s = std::min(200.0f / worldW, 230.0f / worldH);
+    const float cw = worldW * s, ch = worldH * s;
+    const float pad = 8.0f, margin = 12.0f;
+    Box content{frame.width - margin - cw, frame.height - margin - ch,
+                frame.width - margin, frame.height - margin};
+    Box panel{content.x0 - pad, content.y0 - pad, content.x1 + pad, content.y1 + pad};
+
+    MapFrame mf;
+    mf.box = content;
+    mf.scaleX = mf.scaleY = s;
+    mf.originX = content.x0;
+    mf.originY = content.y0;
+
+    const RGB border{0.85f, 0.95f, 0.88f};
+    const RGB route{0.25f, 0.95f, 0.70f};
+    const RGB camColor{1.00f, 0.90f, 0.25f};
+    const RGB markS{1.00f, 1.00f, 1.00f};
+    const RGB lampColor{1.00f, 0.75f, 0.20f};
+    const RGB baffleColor{0.55f, 0.75f, 1.00f};
+
+    // 1) 底板 + 半透明压暗，保证主画面上能看到地图
+    fillBox(frame, panel, RGB{0.04f, 0.07f, 0.06f}, 0.72f);
+    // 2) 砖面广场 #5（浅色区域，说明接影面位置）
+    fillBox(frame, content, RGB{0.40f, 0.58f, 0.38f}, 0.30f);
+
+    // 3) 街区边界（裁剪框就是这条边界，路线超出的部分会被裁掉）
+    Box world = content;
+    const float bx0 = mf.px(-5.2f), bx1 = mf.px(5.2f);
+    const float bz0 = mf.py(-5.6f), bz1 = mf.py(8.4f);
+    drawLine(frame, world, bx0, bz0, bx1, bz0, border, 0.95f, 2);
+    drawLine(frame, world, bx1, bz0, bx1, bz1, border, 0.95f, 2);
+    drawLine(frame, world, bx1, bz1, bx0, bz1, border, 0.95f, 2);
+    drawLine(frame, world, bx0, bz1, bx0, bz0, border, 0.95f, 2);
+
+    // 4) 三件展品（#1/#2/#3）用三个小方块标出
+    const float ex[3] = {-3.0f, 0.0f, 3.0f};
+    const float ez[3] = {-3.4f, -4.1f, -3.4f};
+    for (int i = 0; i < 3; ++i) {
+        const float x = mf.px(ex[i]), y = mf.py(ez[i]);
+        fillBox(frame, Box{x - 4, y - 4, x + 4, y + 4}, RGB{0.98f, 0.72f, 0.42f}, 0.95f);
+    }
+
+    // 5) 灯 L 与挡板 B：实验二要在地图上指出这两个位置
+    drawCircle(frame, mf.px(state.light.x), mf.py(state.light.z), 4.0f, lampColor, 1.0f);
+    const float qx = mf.px(state.baffle.x), qy = mf.py(state.baffle.z);
+    fillBox(frame, Box{qx - 3, qy - 6, qx + 3, qy + 6}, baffleColor, 1.0f);
+
+    // 6) 路线：沿 t 采样 150 段折线（虚线，每 7 段画 5 段）
+    const int nRoute = 150;
+    float prevX = 0.0f, prevY = 0.0f;
+    for (int i = 0; i <= nRoute; ++i) {
+        const Camera c = follow(static_cast<float>(i) / nRoute);
+        const float x = mf.px(c.position.x), y = mf.py(c.position.z);
+        if (i > 0 && (i % 7) < 5) {
+            drawLine(frame, world, prevX, prevY, x, y, route, 1.0f, 2);
+        }
+        prevX = x; prevY = y;
+    }
+
+    // 7) S 停驻点：空心圆
+    drawCircle(frame, mf.px(kS.x), mf.py(kS.z), 6.0f, markS, 1.0f);
+
+    // 8) 相机：圆点 + 朝向短线（方向取 target - position 的水平分量）
+    const float cx = mf.px(state.camera.position.x);
+    const float cy = mf.py(state.camera.position.z);
+    float dx = state.camera.target.x - state.camera.position.x;
+    float dz = state.camera.target.z - state.camera.position.z;
+    const float len = std::sqrt(dx * dx + dz * dz);
+    if (len > 1e-4f) { dx /= len; dz /= len; } else { dx = 0.0f; dz = -1.0f; }
+    drawLine(frame, world, cx, cy, cx + dx * 20.0f, cy + dz * 20.0f, camColor, 1.0f, 2);
+    drawCircle(frame, cx, cy, 4.0f, camColor, 1.0f);
+    fillBox(frame, Box{cx - 2, cy - 2, cx + 2, cy + 2}, camColor, 1.0f);
 }
 
+// ===========================================================================
+// handleKey：按键 → State（main 检测到场景参数变化后会重建 Scene）
+// ===========================================================================
 void handleKey(int key, State &state) {
-    (void)key;
-    (void)state;
-    // TODO(陈方卓): 处理按键并同步相机 / 导航标记：
-    //   ' '      暂停 / 继续（暂停后连续两帧位置不变）
-    //   'H'/'h'  回到 S=(0,1.5,4) 并看向 P=(0,0,0)
-    //   '1'..'3' 复位对应实验（state = preset(实验号, false)）
-    //   Enter    切换当前实验改前 / 改后（state = preset(state.experiment, !state.after)）
-    //   'F'/'f'  切换着色模式 Flat -> Gouraud -> Phong
-    //   'M'/'m'  切换灯深度图显示
-    //   'T'/'t'  切换一次回弹开关
+    switch (key) {
+    case ' ':                                   // 暂停 / 继续：暂停后由 main 停止推进 tourT
+        state.paused = !state.paused;
+        break;
+    case 'H':
+    case 'h':                                   // 回到 S 并看向 P，同时停在这里等老师提问
+        state.camera.position = kS;
+        state.camera.target = kP;
+        state.paused = true;
+        state.tourT = routeData().cum[1] / routeData().total;   // 标记落在 S 上
+        break;
+    case '1':
+    case '2':
+    case '3':                                   // 复位到对应实验的改前态
+        state = preset(key - '0', false);
+        break;
+    case 13:
+    case 10:                                    // Enter：当前实验改前 / 改后切换
+        state = preset(state.experiment, !state.after);
+        break;
+    case 'F':
+    case 'f':                                   // 着色模式 Flat → Gouraud → Phong
+        state.shading = state.shading == ShadeMode::Flat   ? ShadeMode::Gouraud
+                      : state.shading == ShadeMode::Gouraud ? ShadeMode::Phong
+                                                            : ShadeMode::Flat;
+        break;
+    case 'M':
+    case 'm':                                   // 显示 / 隐藏灯深度图
+        state.showShadowMap = !state.showShadowMap;
+        break;
+    case 'T':
+    case 't':                                   // 一次漫反射回弹开关
+        state.bounce = !state.bounce;
+        break;
+    default:
+        break;
+    }
 }
 
 } // namespace street
