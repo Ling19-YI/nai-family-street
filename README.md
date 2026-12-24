@@ -3,10 +3,12 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：scene / tour / pipeline 已完成（共 13 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
-tour 3 个（`follow` / `drawMap` / `handleKey`）与 pipeline 3 个（`transform` / `clipCull` / `cutNear`）已实现并合并；
+**当前状态：scene / tour / pipeline / trace 已完成（共 16 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+tour 3 个（`follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）与
+trace 3 个（`nearest` / `oneBounce` / `trace`）已实现并合并；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。剩 raster 2、light 3、trace 3 共 8 个函数待组员实现。
+`main.cpp` 已接入 30fps 漫游推进与按键转发。剩 raster 2、light 3 共 5 个函数待组员实现
+（`render()` 仍是占位，窗口里暂时只有小地图；trace 的颜色输出也要等 `direct()` 与 `sampleTexture()` 落地才不是全黑）。
 
 ## 目录结构
 
@@ -80,9 +82,10 @@ ctest --test-dir build -C Debug --output-on-failure
 | raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture` `rasterize` | 1 已有 / 2 待写 |
 | tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow`（已有） `drawMap`（已有） `handleKey`（已有） | 4 已有 / 0 待写 |
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap` `direct` `render` | 1 已有 / 3 待写 |
-| trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest` `oneBounce` `trace` `logRow`（已有） | 1 已有 / 3 待写 |
+| trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest`（已有） `oneBounce`（已有） `trace`（已有） `logRow`（已有） | 4 已有 / 0 待写 |
 
-合计 21 个函数：已有 13 个（scene 3 + pipeline 3 + tour 4 + 其余 3），待写 8 个（raster 2、light 3、trace 3）。
+合计 21 个函数：已有 16 个（scene 3 + pipeline 3 + tour 4 + trace 4 + `recoverUV` + `inShadow`），
+待写 5 个（raster 2、light 3）。
 每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
