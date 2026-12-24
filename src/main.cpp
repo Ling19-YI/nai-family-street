@@ -19,6 +19,8 @@ struct App {
     Scene scene;
     State state;
     int subdivisions = 8;               // 雨棚每个方向的段数（8 -> 128 个三角形）
+    bool touring = true;                // 自动沿路线漫游（按 1/2/3 进实验后停止，按 H 回到路线）
+    int lastMs = 0;                     // 上一帧时刻（glutGet(GLUT_ELAPSED_TIME)）
 };
 
 App g_app;
@@ -36,6 +38,32 @@ bool sceneInputsChanged(const State &a, const State &b) {
 }
 
 #if defined(STREET_HAS_GLUT)
+
+// 漫游推进：约 24 秒走完全程（入口直行 -> S -> 绕西侧 -> 东侧终点）。
+// 暂停（空格）或按 1/2/3 进入实验时相机保持不动；H 由 handleKey 放回 S 并看向 P（暂停态），
+// 再按空格继续沿路线走。
+void advanceTour(int /*value*/) {
+    const int now = glutGet(GLUT_ELAPSED_TIME);
+    int dt = now - g_app.lastMs;
+    g_app.lastMs = now;
+    if (dt < 0) {
+        dt = 0;
+    }
+    if (dt > 100) {
+        dt = 100;                       // 掉帧时夹紧，避免相机瞬移
+    }
+    if (g_app.touring && !g_app.state.paused) {
+        const float kDurationMs = 24000.0f;
+        float t = g_app.state.tourT + static_cast<float>(dt) / kDurationMs;
+        if (t > 1.0f) {
+            t = 1.0f;
+        }
+        g_app.state.tourT = t;
+        g_app.state.camera = follow(t); // follow 返回的投影参数即统一约定（60° / 4:3 / 1 / 40）
+    }
+    glutPostRedisplay();
+    glutTimerFunc(33, advanceTour, 0);
+}
 
 void display() {
     // 每帧：CPU 渲染三维场景为图像，再叠加二维导航小地图，最后整幅像素输出。
@@ -71,6 +99,11 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
     }
     const State before = g_app.state;
     handleKey(static_cast<int>(key), g_app.state);   // 1~3 复位 / Enter 前后态 / Space / H / F / M / T
+    if (key == '1' || key == '2' || key == '3') {
+        g_app.touring = false;          // 进入实验模式：相机由 preset 固定，不再自动漫游
+    } else if (key == 'H' || key == 'h') {
+        g_app.touring = true;           // 回到漫游路线上的 S（handleKey 已置 paused 并看向 P）
+    }
     if (sceneInputsChanged(before, g_app.state)) {
         refreshScene();                 // 挡板、灯、墙色或实验切换后按新快照放置 #5～#9
     }
@@ -93,6 +126,8 @@ int main(int argc, char **argv) {
     glutCreateWindow("Nai Family Street");
     glutDisplayFunc(display);
     glutKeyboardFunc(keyboard);
+    g_app.lastMs = glutGet(GLUT_ELAPSED_TIME);
+    glutTimerFunc(33, advanceTour, 0);  // 约 30 fps 推进漫游并重绘
     glutMainLoop();
 #else
     (void)argc;
