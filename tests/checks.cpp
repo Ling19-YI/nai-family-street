@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <vector>
 
 using namespace street;
 
@@ -931,11 +933,21 @@ void checkTraceFrame() {
         const RGB r0 = imgRedOff.pixels[mid];
         const RGB b0 = imgBlueOff.pixels[mid];
         CHECK(nearRGB(r0, b0, 1e-4f));                       // 直射不随墙色变化
-        CHECK(r0.r > 0.3f && r0.g > 0.3f && r0.b > 0.3f);    // 直射非零（灯照得到 P）
+        // P 命中 #5 红砖，材质本身为低蓝通道的红色，因此按实际纹理量级检查直射非零。
+        CHECK(r0.r > 0.30f && r0.g > 0.12f && r0.b > 0.06f);
         const RGB r1 = imgRedOn.pixels[mid];
         const RGB b1 = imgBlueOn.pixels[mid];
-        CHECK(r1.r > r1.b);                                  // 红墙：间接光红 > 蓝
-        CHECK(b1.b > b1.r);                                  // 蓝墙：间接光蓝 > 红
+
+        // 红砖会压低蓝光且红色直射基底较强，不能要求蓝墙总像素 B>R；
+        // 实验三应比较一次回弹造成的通道增量：红墙偏红、蓝墙偏蓝。
+        const float redDr = r1.r - r0.r;
+        const float redDb = r1.b - r0.b;
+        const float blueDr = b1.r - b0.r;
+        const float blueDb = b1.b - b0.b;
+        CHECK(redDr > redDb + 1e-4f);
+        CHECK(blueDb > blueDr + 1e-4f);
+        CHECK(redDr > blueDr + 1e-4f);
+        CHECK(blueDb > redDb + 1e-4f);
         CHECK(r1.r > r0.r && b1.b > b0.b);                   // 回弹只增不减：红墙加红、蓝墙加蓝
         CHECK(b1.r < r1.r && r1.b < b1.b);                   // 红墙比蓝墙的红通道更高、蓝更低
     }
@@ -977,6 +989,72 @@ void checkLight() {
     CHECK(nearf(colored.r, 0.8f * 0.92f, 1e-3f) && nearf(colored.g, 0.1f * 0.92f, 1e-3f));
 }
 
+Vertex rasterTestVertex(float ndcX, float ndcY, float depth, const V2 &uv) {
+    Vertex v;
+    v.position = V3{ndcX * depth, ndcY * depth, -depth};
+    v.normal = V3{0.0f, 0.0f, 1.0f};
+    v.uv = uv;
+    v.clip = V4{ndcX * depth, ndcY * depth, 0.0f, depth};
+    return v;
+}
+
+Tri rasterTestTriangle(float depth, int object) {
+    Tri t;
+    t.object = object;
+    t.v[0] = rasterTestVertex(-0.8f, -0.8f, depth, V2{0.0f, 0.0f});
+    t.v[1] = rasterTestVertex(0.8f, -0.8f, depth, V2{1.0f, 0.0f});
+    t.v[2] = rasterTestVertex(-0.8f, 0.8f, depth, V2{0.0f, 1.0f});
+    return t;
+}
+
+void checkRaster() {
+    Texture texture;
+    texture.width = 2;
+    texture.height = 2;
+    texture.pixels = {
+        RGB{1.0f, 0.0f, 0.0f}, RGB{0.0f, 1.0f, 0.0f},
+        RGB{0.0f, 0.0f, 1.0f}, RGB{1.0f, 1.0f, 1.0f},
+    };
+
+    Material material;
+    material.texture = std::make_shared<Texture>(texture);
+    material.albedo = RGB{1.0f, 0.5f, 0.25f};
+
+    // Repeat 寻址：(1.25,-0.25) 落在第 0 列、第 1 行的蓝色纹素，并乘材质颜色。
+    const RGB sampled = sampleTexture(material, V2{1.25f, -0.25f});
+    CHECK(nearRGB(sampled, RGB{0.0f, 0.0f, 0.25f}));
+
+    DepthMap depthMap(8, 8);
+    const std::vector<Tri> triangles{rasterTestTriangle(2.0f, 8)};
+    std::vector<Fragment> fragments = rasterize(triangles, Scene{}, depthMap);
+    CHECK(!fragments.empty());
+
+    bool depthOk = true;
+    bool objectOk = true;
+    bool uvOk = true;
+    for (const Fragment &fragment : fragments) {
+        depthOk = depthOk && nearf(fragment.depth, 2.0f, 1e-3f);
+        objectOk = objectOk && fragment.object == 8;
+        uvOk = uvOk && fragment.uv.x >= -1e-3f && fragment.uv.x <= 1.01f &&
+               fragment.uv.y >= -1e-3f && fragment.uv.y <= 1.01f;
+    }
+    CHECK(depthOk);
+    CHECK(objectOk);
+    CHECK(uvOk);
+
+    // 远处三角形先提交、近处三角形后提交，最终返回片元都应来自近处。
+    DepthMap overlapDepth(8, 8);
+    const std::vector<Tri> farThenNear{
+        rasterTestTriangle(5.0f, 6), rasterTestTriangle(2.0f, 8)};
+    std::vector<Fragment> visible = rasterize(farThenNear, Scene{}, overlapDepth);
+    CHECK(!visible.empty());
+    bool nearestOnly = true;
+    for (const Fragment &fragment : visible) {
+        nearestOnly = nearestOnly && fragment.depth <= 2.0f + 1e-3f;
+    }
+    CHECK(nearestOnly);
+}
+
 } // namespace
 
 int main() {
@@ -986,6 +1064,7 @@ int main() {
     checkExperiment3();
     checkPresetIndependence();
     checkRecoverUV();
+    checkRaster();
     checkInShadow();
     checkLogRow();
     checkCanopy();
