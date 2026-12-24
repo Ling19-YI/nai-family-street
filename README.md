@@ -3,13 +3,14 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：除 `render` 外全部完成（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
-tour 3 个（`follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
-trace 3 个（`nearest` / `oneBounce` / `trace`）、raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）
-与 light 2 个（`shadowMap` / `direct`）已实现并合并；
+**当前状态：除 light 的 `render()` 外全部完成（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+tour 4 个（`preset` / `follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
+raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）、trace 4 个（`nearest` / `oneBounce` / `trace` / `logRow`）
+与 light 3 个（`inShadow` / `shadowMap` / `direct`）已实现并合并；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。只剩 light 的 `render`（串联光源遍 + 相机遍 + 着色 + 灯深度图预览），
-它合入后窗口就会显示三维画面。
+`main.cpp` 已接入 30fps 漫游推进与按键转发。只剩 light 的 `render()`
+（串联光源遍、相机遍、着色与灯深度图预览），它合入后窗口就会显示三维画面；
+`trace()` 已能出非黑图，实验三预测由 checks 断言。
 
 ## 目录结构
 
@@ -85,7 +86,8 @@ ctest --test-dir build -C Debug --output-on-failure
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap`（已有） `direct`（已有） `render` | 3 已有 / 1 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest`（已有） `oneBounce`（已有） `trace`（已有） `logRow`（已有） | 4 已有 / 0 待写 |
 
-合计 21 个函数：已有 20 个（仅 light 的 `render` 待写）。
+合计 21 个函数：已有 20 个（scene 3 + pipeline 3 + raster 3 + tour 4 + trace 4 + light 3），
+待写 1 个（light 的 `render`）。
 每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
@@ -104,7 +106,8 @@ ctest --test-dir build -C Debug --output-on-failure
     （`-w ≤ x,y,z ≤ w`）与背面剔除（NDC 中逆时针为正面，与场景"几何法线 = (p1−p0)×(p2−p0) 朝外"一致）；
     `position / normal / uv / color` 仍是世界属性。
   - `rasterize` 的屏幕映射按左上原点：`sx = (ndc_x*0.5 + 0.5) * W`、`sy = (0.5 - ndc_y*0.5) * H`；
-    深度直接取 `clip.w`（正向、越大越远）；透视校正对 `uv/w`、`1/w` 插值后用 `recoverUV` 还原。
+    深度量纲为 `clip.w`（正向、越大越远），片元按 `1/w` 透视校正插值后取倒数；
+    UV 同样对 `uv/w`、`1/w` 插值，再用 `recoverUV` 还原。
   - 灯视角（`shadowMap`）复用同一 `transform` / `clipCull`，深度图存 `clip.w`。
 
 ## 场景与资源（scene，胡智杰）

@@ -1053,6 +1053,39 @@ void checkRaster() {
         nearestOnly = nearestOnly && fragment.depth <= 2.0f + 1e-3f;
     }
     CHECK(nearestOnly);
+
+    // 透视校正算例：4×4 视口中屏幕三角形为 (0,0),(4,0),(0,4)，
+    // 像素中心 (0.5,0.5) 的重心权重为 (0.75,0.125,0.125)。
+    // 取 w=(1,2,4)、u=(0,1,0)，则 invW=27/32、u=(1/16)/(27/32)=2/27，
+    // 深度由 1/invW 恢复为 32/27；直接线性插值会得到不同结果。
+    DepthMap perspectiveDepth(4, 4);
+    Tri perspectiveTri;
+    perspectiveTri.object = 8;
+    const float ndcX[3] = {-1.0f, 1.0f, -1.0f};
+    const float ndcY[3] = {1.0f, 1.0f, -1.0f};
+    const float depths[3] = {1.0f, 2.0f, 4.0f};
+    const float us[3] = {0.0f, 1.0f, 0.0f};
+    for (int i = 0; i < 3; ++i) {
+        perspectiveTri.v[i].position = V3{0.0f, 0.0f, -depths[i]};
+        perspectiveTri.v[i].normal = V3{0.0f, 0.0f, 1.0f};
+        perspectiveTri.v[i].uv = V2{us[i], 0.0f};
+        perspectiveTri.v[i].clip = V4{
+            ndcX[i] * depths[i], ndcY[i] * depths[i], 0.0f, depths[i]};
+    }
+
+    std::vector<Fragment> perspectiveFragments =
+        rasterize(std::vector<Tri>{perspectiveTri}, Scene{}, perspectiveDepth);
+    const Fragment *cornerPixel = nullptr;
+    for (const Fragment &fragment : perspectiveFragments) {
+        if (fragment.x == 0 && fragment.y == 0) {
+            cornerPixel = &fragment;
+        }
+    }
+    CHECK(cornerPixel != nullptr);
+    if (cornerPixel != nullptr) {
+        CHECK(nearf(cornerPixel->depth, 32.0f / 27.0f, 1e-3f));
+        CHECK(nearf(cornerPixel->uv.x, 2.0f / 27.0f, 1e-3f));
+    }
 }
 
 } // namespace
