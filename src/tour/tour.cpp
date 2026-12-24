@@ -23,8 +23,8 @@ namespace {
 const V3 kC0{0.0f, 1.5f, 8.0f};          // 入口
 const V3 kS{0.0f, 1.5f, 4.0f};           // 停驻点 S
 const V3 kP{0.0f, 0.0f, 0.0f};           // 停驻时注视的砖面点 P
-const V3 kStand{0.0f, 1.3f, -3.7f};      // 三件展品之间（绕行时的注视点）
-const V3 kWest{-4.2f, 1.5f, -2.0f};      // 西侧转折点
+const V3 kStand{1.15f, 1.25f, -3.85f};   // 三件展品之间（绕行时的注视点）
+const V3 kWest{-1.15f, 1.5f, -1.0f};     // 西侧转折点（巷子内，不穿西侧店铺）
 const V3 kGoal{4.6f, 1.5f, -4.1f};       // 东侧终点
 
 // 单段路径：line 为真时只用 p0→p3 直线，否则为三次 Bézier
@@ -79,8 +79,8 @@ struct RouteData {
 RouteData buildRoute() {
     RouteData r;
     r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段
-    r.segs.push_back(Seg{kS, V3{-2.6f, 1.5f, 3.0f}, V3{-4.4f, 1.5f, 0.6f}, kWest, false});
-    r.segs.push_back(Seg{kWest, V3{-4.2f, 1.5f, -4.6f}, V3{1.2f, 1.5f, -4.9f}, kGoal, false});
+    r.segs.push_back(Seg{kS, V3{-0.5f, 1.5f, 2.6f}, V3{-1.25f, 1.5f, 0.8f}, kWest, false});
+    r.segs.push_back(Seg{kWest, V3{0.2f, 1.5f, -1.0f}, V3{3.8f, 1.5f, -1.2f}, kGoal, false});
 
     r.cum.push_back(0.0f);
     for (const Seg &s : r.segs) {
@@ -327,8 +327,8 @@ void drawMap(Image &frame, const State &state) {
     drawLine(frame, world, bx0, bz1, bx0, bz0, border, 0.95f, 2);
 
     // 4) 三件展品（#1/#2/#3）用三个小方块标出
-    const float ex[3] = {-3.0f, 0.0f, 3.0f};
-    const float ez[3] = {-3.4f, -4.1f, -3.4f};
+    const float ex[3] = {-0.95f, 0.95f, 3.35f};
+    const float ez[3] = {-3.65f, -4.15f, -3.55f};
     for (int i = 0; i < 3; ++i) {
         const float x = mf.px(ex[i]), y = mf.py(ez[i]);
         fillBox(frame, Box{x - 4, y - 4, x + 4, y + 4}, RGB{0.98f, 0.72f, 0.42f}, 0.95f);

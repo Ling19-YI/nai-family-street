@@ -277,7 +277,7 @@ void checkCanopy() {
     CHECK(wind);      // 绕序与法线一致（朝下），从下方仰视为正面
 
     const Bounds b = boundsOf(c8);
-    CHECK(nearf(b.lo.x, -5.0f, 0.01f) && nearf(b.hi.x, 5.0f, 0.01f));
+    CHECK(nearf(b.lo.x, -1.8f, 0.01f) && nearf(b.hi.x, 5.0f, 0.01f));
     CHECK(nearf(b.lo.z, -5.2f, 0.01f) && nearf(b.hi.z, -2.0f, 0.01f));
     CHECK(b.lo.y >= 2.95f - 1e-3f && b.hi.y <= 3.85f + 1e-3f);
 }
@@ -361,9 +361,9 @@ void checkBuildScene() {
     };
     for (const State &st : states) {
         Scene sc = buildScene(st, 8);
-        CHECK(sc.meshes.size() == 9);
+        CHECK(sc.meshes.size() == 15);       // #1～#9 实验对象 + #10～#15 巷子建筑
         CHECK(sc.textures.size() == 2);
-        for (int id = 1; id <= 9; ++id) {
+        for (int id = 1; id <= 15; ++id) {
             const Mesh *m = findMesh(sc, id);
             CHECK(m != nullptr);
             if (m) {
@@ -496,12 +496,13 @@ void checkBuildScene() {
     }
 
     // 复位后对象编号与名称保持不变
-    const char *names[9] = {
+    const char *names[15] = {
         "nailong", "naidan", "naiwa", "canopy", "brick-plaza",
         "baffle", "street-lamp", "stripe-sign", "west-wall",
+        "west-shops", "east-shops", "north-house", "alley-roofs", "shop-wood", "street-accents",
     };
     Scene sc3 = buildScene(preset(3, false), 8);
-    for (int id = 1; id <= 9; ++id) {
+    for (int id = 1; id <= 15; ++id) {
         const Mesh *m = findMesh(sc3, id);
         CHECK(m != nullptr);
         if (m) {
@@ -509,10 +510,10 @@ void checkBuildScene() {
         }
     }
 
-    // 实验二改前 -> 改后：只有 #6 挡板位置改变，其余网格顶点完全相同
+    // 实验二改前 -> 改后：只有 #6 挡板位置改变，其余网格（含建筑）顶点完全相同
     Scene before2 = buildScene(preset(2, false), 8);
     Scene after2 = buildScene(preset(2, true), 8);
-    const int unchanged[] = {1, 2, 3, 4, 5, 7, 8, 9};
+    const int unchanged[] = {1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     for (int id : unchanged) {
         const Mesh *mb = findMesh(before2, id);
         const Mesh *ma = findMesh(after2, id);
@@ -910,46 +911,49 @@ void checkTraceFrame() {
     State blueOff = preset(3, true);
     blueOff.bounce = false;
 
-    const std::optional<Hit> hitP = nearest(scRed, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
-    CHECK(hitP.has_value());
-    if (hitP.has_value()) {
-        const RGB bounceRgb = oneBounce(scRed, redOn, *hitP);
-        CHECK(std::isfinite(bounceRgb.r) && std::isfinite(bounceRgb.g) && std::isfinite(bounceRgb.b));
-    }
-
-    // 实验三核心预测（direct 合入后 trace 不再全黑）：中心像素对应 P=(0,0,0)。
-    // 直射与墙色无关（关回弹时红/蓝墙下 P 相同）；开回弹后红墙 P 红多于蓝、蓝墙反之。
+    // 整帧出图（关回弹，出图快）：验证尺寸与 P 处直射（中心像素对应 P=(0,0,0)）
     const Image imgRedOff = trace(scRed, redOff);
     const Image imgBlueOff = trace(scBlue, blueOff);
-    const Image imgRedOn = trace(scRed, redOn);
-    const Image imgBlueOn = trace(scBlue, blueOn);
-    for (const Image *img : {&imgRedOff, &imgBlueOff, &imgRedOn, &imgBlueOn}) {
+    for (const Image *img : {&imgRedOff, &imgBlueOff}) {
         CHECK(img->width == 320 && img->height == 240);
         CHECK(img->pixels.size() == 320u * 240u);
     }
     const std::size_t mid = 120u * 320u + 160u;
-    if (imgRedOff.pixels.size() == 320u * 240u && imgBlueOff.pixels.size() == 320u * 240u &&
-        imgRedOn.pixels.size() == 320u * 240u && imgBlueOn.pixels.size() == 320u * 240u) {
+    if (imgRedOff.pixels.size() == 320u * 240u && imgBlueOff.pixels.size() == 320u * 240u) {
         const RGB r0 = imgRedOff.pixels[mid];
         const RGB b0 = imgBlueOff.pixels[mid];
         CHECK(nearRGB(r0, b0, 1e-4f));                       // 直射不随墙色变化
         // P 命中 #5 红砖，材质本身为低蓝通道的红色，因此按实际纹理量级检查直射非零。
         CHECK(r0.r > 0.30f && r0.g > 0.12f && r0.b > 0.06f);
-        const RGB r1 = imgRedOn.pixels[mid];
-        const RGB b1 = imgBlueOn.pixels[mid];
+    }
 
-        // 红砖会压低蓝光且红色直射基底较强，不能要求蓝墙总像素 B>R；
-        // 实验三应比较一次回弹造成的通道增量：红墙偏红、蓝墙偏蓝。
-        const float redDr = r1.r - r0.r;
-        const float redDb = r1.b - r0.b;
-        const float blueDr = b1.r - b0.r;
-        const float blueDb = b1.b - b0.b;
-        CHECK(redDr > redDb + 1e-4f);
-        CHECK(blueDb > blueDr + 1e-4f);
-        CHECK(redDr > blueDr + 1e-4f);
-        CHECK(blueDb > redDb + 1e-4f);
-        CHECK(r1.r > r0.r && b1.b > b0.b);                   // 回弹只增不减：红墙加红、蓝墙加蓝
-        CHECK(b1.r < r1.r && r1.b < b1.b);                   // 红墙比蓝墙的红通道更高、蓝更低
+    // 回弹项在 P 处单点计算（oneBounce 16 条次级射线，与 trace 内 bounce=true 同一函数），
+    // 避免在 ctest 里跑 2 次全帧回弹（每帧约 48s）。直接与回弹分开比较，才能看清“红减蓝增”：
+    // 红墙 -> 蓝墙后，间接光的红通道下降、蓝通道上升。
+    const std::optional<Hit> hitRed = nearest(scRed, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
+    const std::optional<Hit> hitBlue = nearest(scBlue, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
+    CHECK(hitRed.has_value() && hitBlue.has_value());
+    if (hitRed.has_value() && hitBlue.has_value()) {
+        CHECK(hitRed->object == 5 && hitBlue->object == 5);   // P 处命中 #5 红砖地面
+        const RGB bounceRed = oneBounce(scRed, redOn, *hitRed);
+        const RGB bounceBlue = oneBounce(scBlue, blueOn, *hitBlue);
+        for (const RGB &c : {bounceRed, bounceBlue}) {
+            CHECK(std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b));
+            CHECK(c.r >= 0.0f && c.g >= 0.0f && c.b >= 0.0f);
+        }
+        CHECK(bounceRed.r > 1e-4f && bounceBlue.b > 1e-4f);   // 回弹非零
+        CHECK(bounceRed.r > bounceBlue.r + 1e-4f);            // 红墙 -> 蓝墙：间接光红通道减少
+        CHECK(bounceBlue.b > bounceRed.b + 1e-4f);            // 红墙 -> 蓝墙：间接光蓝通道增加
+        CHECK(bounceRed.r > bounceRed.b + 1e-4f);             // 红墙回弹整体偏红
+        // 叠加直射后与 trace 的口径一致：红墙像素比蓝墙更红、蓝更少
+        const RGB r1{direct(hitRed->point, hitRed->normal, hitRed->texColor, redOn, false).r + bounceRed.r,
+                     direct(hitRed->point, hitRed->normal, hitRed->texColor, redOn, false).g + bounceRed.g,
+                     direct(hitRed->point, hitRed->normal, hitRed->texColor, redOn, false).b + bounceRed.b};
+        const RGB b1{direct(hitBlue->point, hitBlue->normal, hitBlue->texColor, blueOn, false).r + bounceBlue.r,
+                     direct(hitBlue->point, hitBlue->normal, hitBlue->texColor, blueOn, false).g + bounceBlue.g,
+                     direct(hitBlue->point, hitBlue->normal, hitBlue->texColor, blueOn, false).b + bounceBlue.b};
+        CHECK(r1.r > b1.r && b1.b > r1.b);
+        CHECK(r1.r > 0.3f && b1.b > 0.06f);
     }
 }
 
