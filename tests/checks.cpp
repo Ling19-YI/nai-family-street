@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <vector>
 
 using namespace street;
 
@@ -920,6 +922,72 @@ void checkTraceFrame() {
     CHECK(imgOn.pixels.size() == 320u * 240u);
 }
 
+Vertex rasterTestVertex(float ndcX, float ndcY, float depth, const V2 &uv) {
+    Vertex v;
+    v.position = V3{ndcX * depth, ndcY * depth, -depth};
+    v.normal = V3{0.0f, 0.0f, 1.0f};
+    v.uv = uv;
+    v.clip = V4{ndcX * depth, ndcY * depth, 0.0f, depth};
+    return v;
+}
+
+Tri rasterTestTriangle(float depth, int object) {
+    Tri t;
+    t.object = object;
+    t.v[0] = rasterTestVertex(-0.8f, -0.8f, depth, V2{0.0f, 0.0f});
+    t.v[1] = rasterTestVertex(0.8f, -0.8f, depth, V2{1.0f, 0.0f});
+    t.v[2] = rasterTestVertex(-0.8f, 0.8f, depth, V2{0.0f, 1.0f});
+    return t;
+}
+
+void checkRaster() {
+    Texture texture;
+    texture.width = 2;
+    texture.height = 2;
+    texture.pixels = {
+        RGB{1.0f, 0.0f, 0.0f}, RGB{0.0f, 1.0f, 0.0f},
+        RGB{0.0f, 0.0f, 1.0f}, RGB{1.0f, 1.0f, 1.0f},
+    };
+
+    Material material;
+    material.texture = std::make_shared<Texture>(texture);
+    material.albedo = RGB{1.0f, 0.5f, 0.25f};
+
+    // Repeat 寻址：(1.25,-0.25) 落在第 0 列、第 1 行的蓝色纹素，并乘材质颜色。
+    const RGB sampled = sampleTexture(material, V2{1.25f, -0.25f});
+    CHECK(nearRGB(sampled, RGB{0.0f, 0.0f, 0.25f}));
+
+    DepthMap depthMap(8, 8);
+    const std::vector<Tri> triangles{rasterTestTriangle(2.0f, 8)};
+    std::vector<Fragment> fragments = rasterize(triangles, Scene{}, depthMap);
+    CHECK(!fragments.empty());
+
+    bool depthOk = true;
+    bool objectOk = true;
+    bool uvOk = true;
+    for (const Fragment &fragment : fragments) {
+        depthOk = depthOk && nearf(fragment.depth, 2.0f, 1e-3f);
+        objectOk = objectOk && fragment.object == 8;
+        uvOk = uvOk && fragment.uv.x >= -1e-3f && fragment.uv.x <= 1.01f &&
+               fragment.uv.y >= -1e-3f && fragment.uv.y <= 1.01f;
+    }
+    CHECK(depthOk);
+    CHECK(objectOk);
+    CHECK(uvOk);
+
+    // 远处三角形先提交、近处三角形后提交，最终返回片元都应来自近处。
+    DepthMap overlapDepth(8, 8);
+    const std::vector<Tri> farThenNear{
+        rasterTestTriangle(5.0f, 6), rasterTestTriangle(2.0f, 8)};
+    std::vector<Fragment> visible = rasterize(farThenNear, Scene{}, overlapDepth);
+    CHECK(!visible.empty());
+    bool nearestOnly = true;
+    for (const Fragment &fragment : visible) {
+        nearestOnly = nearestOnly && fragment.depth <= 2.0f + 1e-3f;
+    }
+    CHECK(nearestOnly);
+}
+
 } // namespace
 
 int main() {
@@ -929,6 +997,7 @@ int main() {
     checkExperiment3();
     checkPresetIndependence();
     checkRecoverUV();
+    checkRaster();
     checkInShadow();
     checkLogRow();
     checkCanopy();
