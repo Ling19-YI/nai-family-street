@@ -3,13 +3,14 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：scene / tour / pipeline / raster / trace 已完成，light 仅剩 `render`（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+**当前状态：除 light 的 `render()` 外全部完成（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
 tour 4 个（`preset` / `follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
 raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）、trace 4 个（`nearest` / `oneBounce` / `trace` / `logRow`）
 与 light 3 个（`inShadow` / `shadowMap` / `direct`）已实现并合并；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。仅剩 light 的 `render` 共 1 个函数
-（`render()` 仍是占位，窗口里暂时只有小地图；`trace()` 已能出非黑图，实验三预测已由 checks 断言）。
+`main.cpp` 已接入 30fps 漫游推进与按键转发。只剩 light 的 `render()`
+（串联光源遍、相机遍、着色与灯深度图预览），它合入后窗口就会显示三维画面；
+`trace()` 已能出非黑图，实验三预测由 checks 断言。
 
 ## 目录结构
 
