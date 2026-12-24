@@ -144,15 +144,42 @@ MSVC 14.52 / Win32（32 位，与 street.exe 同配置）、仓库根为工作�
 
 ## 6. 复核记录
 
+- 复核人：陈方卓（04 / `src/tour/tour.cpp`）
+- 复核对象：`main` 上的 `4051d65`（合并 `feat/light-render`）与 `702645d`（M 档不叠小地图）
+- 复核环境：Windows 11 / VS 18 2026（MSVC 19.51）/ CMake Debug + Win32 /
+  `-DSTREET_GLUT_ROOT=D:/计图原/OpenGL`，`STREET_HAS_GLUT = ON`
 - 复核人重新克隆并复跑命令：
 
   ```
   git clone https://github.com/Ling19-YI/nai-family-street.git
-  cmake -S . -B build -A Win32 -DSTREET_GLUT_ROOT=<本机 OpenGL 包路径>
+  cmake -S . -B build -A Win32 "-DSTREET_GLUT_ROOT=<本机 OpenGL 包路径>"
   cmake --build build --config Debug
   ctest --test-dir build -C Debug --output-on-failure
   build\Debug\street.exe     :: 按 2 看 P 是否被压暗；Enter 看是否变亮；M 看灯深度图
   ```
 
-- 复核结论：**待陈方卓复核**。自测三条：挡板移动后 P 处的阴影出现/消失、深度图中心 2.46 → 4.99、`ctest` 2/2。
+- 复跑结果（复核人独立执行，未改动任何源码）：
+
+  | 复核项 | 主笔记录 | 复核实测 | 结论 |
+  |---|---|---|---|
+  | `preset(2)` 前后差异 | 只挪挡板 | 两态仅 `baffle.x` 1.5 → 2.7 不同，相机 / 灯光 / 墙色 / bounce 全同 | 符合 |
+  | 相机深度（P） | 4.2720 | 4.2720 | 一致 |
+  | 灯空间深度（P） | 5.0000 | 5.0000 | 一致 |
+  | 阴影图中心深度 | 2.4579 → 4.9910 | 2.4579 → 4.9910 | 一致 |
+  | 中心 3×3 邻域 | 2.4422~2.4738 / 4.9731~5.0090 | 同 | 一致 |
+  | `inShadow(5, 中心, bias)` | true → false | true → false（bias 0.01 与 0.02 均成立） | 一致 |
+  | P 处亮度 | 0.032 → 0.252 | 0.0321 → 0.2524（约 7.9 倍） | 一致 |
+  | `ctest` | 2/2 | 2/2（checks、interfaces） | 通过 |
+
+- 几何与口径核对：挡板 `addBox(center, {0.03, 0.45, 0.32})`，半厚 0.03 沿灯视轴折算 0.03/0.6 = 0.05，
+  前表面对应 2.45；改后 `B'` 相对灯视轴垂距 0.96，板沿该方向支撑宽度 0.03×0.8 + 0.45×0.6 = 0.294，
+  余量 0.67 m，中心视线擦空。1.1 节推导与场景代码一致；2.4579 与 4.9910 属最近表面与像素采样口径，
+  不判为实现偏差。
+- 交付物核对：`camera_before/after.png`、`shadowmap_before/after.png`、`log.csv` 在 `records/exp2/` 下齐备，
+  与报告引用路径一致；`log.csv` 为 1 行表头 + 22 条记录，字段与 `logRow` 格式相同。
+- 窗口复跑：`street.exe` 按 `2` 后 P 处出现斜四边形暗斑，`Enter` 后暗斑消失，`M` 后整幅切为灯深度图，
+  小地图在 M 档不再叠加（`702645d` 的 `main.cpp` 修复），中心像素未被遮挡。
+- 遗留提示（不影响结论）：第 4 节写作"日志 22 行"，实际文件 23 行（含表头），口径建议改为
+  "22 条记录 + 表头"；1.2 节"余量 0.009"实为偏差 0.0090，bias 0.01 下的判定余量是 0.001 m。
+- 复核结论：**通过，建议合并**。
 - 日期：2026-12-24
