@@ -1,15 +1,15 @@
 # 奶家人街区（nai_street）
 
-计算机图形学 PBL：迷你三维展厅。从南口走进一条老式街头巷子（两侧两层店铺、北端茶楼封口），
-在条纹招牌旁经过，走到 S 停驻看路灯下的砖面，再沿巷子走到三座展台前依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，
-三座展台共用 #4 双三次 Bézier 波浪雨棚。
+计算机图形学 PBL 迷你三维展厅。南侧街道设有公交车、候车亭和行道树。
+三个展位分别在茶室门口、北侧雨棚下和东侧荷塘。按 **7、8、9** 逐一查看，按 **6** 回到原漫游起点。
+自动路线和小地图沿用小组原版。原路线不会逐个经过新展位。
 
 **当前状态：全部 21 / 21 个函数已完成并合并**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
 tour 4 个（`preset` / `follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
 raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）、trace 4 个（`nearest` / `oneBounce` / `trace` / `logRow`）
 与 light 4 个（`inShadow` / `shadowMap` / `direct` / `render`）全部实现；
-三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发，`render()` 已串起光源遍、相机遍、Flat/Gouraud/Phong 着色与灯深度图预览
+三件展品 OBJ（含小奶娃重建版，详见 `assets/models/NOTICE.md`）与砖面、条纹、标牌纹理已入库；
+`main.cpp` 已接入 33 ms 定时漫游推进与按键转发，`render()` 已串起光源遍、相机遍、Flat/Gouraud/Phong 着色与灯深度图预览
 （按 `M` 时不再叠加小地图，避免压住深度图）。`trace()` 已能出非黑图，实验三预测由 checks 断言。
 
 ## 目录结构
@@ -24,14 +24,15 @@ street/                         仓库根目录
 ├── src/
 │   ├── main.cpp                程序入口与集成               胡智杰
 │   ├── scene/scene.cpp         场景与资源                   胡智杰
+│   ├── scene/street.inl        街区与展台几何               胡智杰
 │   ├── pipeline/pipeline.cpp   变换、裁剪与背面剔除         何朗熙
 │   ├── raster/raster.cpp       光栅化、消隐与纹理           胡梓悦
 │   ├── tour/tour.cpp           漫游、导航与按键             陈方卓
 │   ├── light/light.cpp         光照、阴影与三种着色         任颖
 │   └── trace/trace.cpp         光追、一次回弹与记录         黄邵辉
 ├── assets/
-│   ├── models/                 展品 OBJ+MTL+PPM：nailong(#1) / naidan(#2) / naiwa(#3) + NOTICE.md
-│   └── textures/               线性 RGB PPM：brick.ppm(#5 砖面) / stripe.ppm(#8 条纹)
+│   ├── models/                 展品 OBJ+MTL+PPM：little(#1) / naidan(#2) / naiwa(#3) + NOTICE.md
+│   └── textures/               线性 RGB PPM：brick.ppm(#5 砖面) / stripe.ppm(#8 条纹) / signs.ppm(#15 标牌)
 ├── tools/
 │   ├── gen_textures.py         两张程序纹理生成器（brick / stripe）
 │   └── glb_to_obj.py           Naiwa Hub GLB → 单材质 OBJ/PPM + 顶点聚类减面工具
@@ -97,8 +98,8 @@ ctest --test-dir build -C Debug --output-on-failure
 - 数据流：`State/Camera`（陈方卓）→ `Scene/Mesh`（胡智杰）→ `Tri/Fragment`（何朗熙 → 胡梓悦 → 任颖）→
   `Image/DepthMap`（任颖、黄邵辉 → 主程序）。
 - 三维计算全部在 CPU 模块内完成；OpenGL/GLUT 只负责窗口、键盘、二维投影与像素输出。
-- 对象编号固定：#1 奶龙、#2 奶蛋、#3 奶娃、#4 雨棚、#5 砖纹地面、#6 挡板、#7 路灯、#8 条纹招牌、#9 反光墙；
-  另有巷子建筑群 #10 西侧店铺、#11 东侧店铺、#12 北端茶楼、#13 坡屋顶、#14 木门木窗梁柱、#15 雨棚与灯笼
+- 对象编号固定：#1 小奶娃、#2 奶蛋、#3 奶娃、#4 雨棚、#5 砖纹地面、#6 挡板、#7 路灯、#8 条纹招牌、#9 反光墙；
+  另有巷子建筑群 #10 西侧店铺、#11 东侧店铺、#12 北端茶楼、#13 坡屋顶、#14 木门木窗梁柱、#15 街景与展台
   （墙面与木构按编号稳定，不随实验变化）。
 - **pipeline → raster 的裁剪空间约定**（何朗熙实现，胡梓悦 / 任颖 / 黄邵辉对接）：
   - `transform` 写入的 `clip = (x, y, z, w)` 中，`w` 是沿视轴正向深度（米）；
@@ -113,43 +114,27 @@ ctest --test-dir build -C Debug --output-on-failure
 
 ## 场景与资源（scene，胡智杰）
 
-三件展品模型取自 Naiwa Hub 社区站（<https://naiwahub.com/zh/assets>）的角色 GLB，经 `tools/glb_to_obj.py`
-转成本项目要的单材质 OBJ + MTL + PPM 并减面；来源、许可提示与转换参数见 `assets/models/NOTICE.md`。
-两张场景纹理（`brick.ppm`、`stripe.ppm`）是原创程序纹理，由 `python tools/gen_textures.py` 生成。
-所有 PPM 都按约定直接存**线性 RGB**（0..255 → 0..1，不做 gamma 编码）；模型为 OBJ + MTL（`Kd/Ks/Ns` + `map_Kd`）。
+三件展品共 235,880 个三角形，使用 OBJ、MTL 和线性 RGB 的 PPM 贴图。小奶娃的原文件下载不完整，
+身体网格、右眼和部分颜色经过重建。模型来源和转换步骤见 [模型说明](assets/models/NOTICE.md)。
+模型面数较多，CPU 渲染的实际帧率会低于定时器频率。原实验记录保留在 `records/`，其中截图对应原场景。
 
-**场景已重新设计为「街头巷子」**：巷子净宽 x∈[-2.0, 5.2]、z∈[-5.6, 8.3]，两侧是连续的两层店铺、北端是茶楼封口；
-原先凸在广场中的反光墙 #9 现在**嵌在西侧建筑一层立面里**（与相邻墙面齐平，上方是同栋楼的二层与坡屋顶），不再是独立突出的墙。
-
-| 编号 | 文件 / 生成方式 | 展位（世界坐标，m） | 说明 |
+| 编号 | 展位 | 模型 | 脚底中心（米） |
 |---|---|---|---|
-| #1 奶龙 | `assets/models/nailong.obj`（Naiwa Hub `dragon.glb`，减面 2467 面） | 平移 (-0.95, 0, -3.65) | 高 2.10 m，面朝 +Z，脚底 y=0；贴图 `nailong.ppm`（512×512）；位于巷内雨棚下 |
-| #2 奶蛋 | `assets/models/naidan.obj`（Naiwa Hub `egg.glb`，减面 3372 面） | 平移 (0.95, 0, -4.15) | 高 1.65 m，面朝 +Z，脚底 y=0；贴图 `naidan.ppm`（512×341）；`buildScene` 另调用 `appendUmbrella` 在蛋右侧追加一把黑色手持雨伞（232 面：8 骨波浪伞面双面 + 伞杆 + J 形把手，伞顶 2.46 m，伞面半径 0.85 m；UV 全部指向贴图右侧瞳孔的纯黑像素 (472,65)，共用奶蛋材质） |
-| #3 奶娃 | `assets/models/naiwa.obj`（Naiwa Hub 奶蛙 `frog.glb`，减面 2104 面） | 平移 (3.35, 0, -3.55) | 高 1.85 m，面朝 +Z，脚底 y=0；贴图 `naiwa.ppm`（512×512）；位于巷内雨棚下 |
-| #4 雨棚 | `canopy(subdivisions)` 生成 | 覆盖 x∈[-1.8,5.0]、z∈[-5.2,-2.0]，y∈[2.95,3.85] | 4×4 控制点双三次 Bézier 波浪曲面，横跨两侧建筑之间罩住三件展品；法线统一**朝下**；8 段 = 128 三角形，16 段 = 512 |
-| #5 砖纹地面 | `makePlaza` | y=0，x∈[-5.2,5.2]，z∈[-5.6,8.4] | 法线 +Y；覆盖整条巷子（招牌、三件展品、雨棚投影、灯杆、两侧墙脚、S 与 C0 脚下）；UV 按每 5/3 m 平铺一格（u 0→6.24，v 0→8.4）；共享 `brick.ppm`（256×256，可平铺） |
-| #6 挡板 | `makeBaffle(state.baffle)` | 板体中心 = `state.baffle`（B / B′），支撑杆底 (baffle.x, 0, baffle.z) | 轴对齐长方体：半长 (0.03, 0.45, 0.32)，即 0.06×0.9×0.64 m；板底接半径 0.02 m 细杆落地（杆在板正下方，不挡 L→P 灯光路径） |
-| #7 路灯 | `makeLamp(state.light)` | 灯杆底 (L.x, 0, L.z)，灯头中心 (L.x+0.30, L.y+0.04, L.z) | 灯位 L 本身不被灯杆/灯头几何遮挡（阴影图中心深度 2.5 → 5 的预测成立） |
-| #8 条纹招牌 | `makeSign` | 落地平面 x=-0.38，y∈[0,1.5]，z∈[5.4,6.6] | 法线 +X；上沿 **A(-0.38,1.5,6.6) UV(0,0) → D(-0.38,1.5,5.4) UV(1,0)**，下沿 y=0；立在巷子西侧店铺前；共享 `stripe.ppm`（180×128，9 条竖条纹，u=0.5 位于黄色条纹中央） |
-| #9 反光墙 R | `makeWall(state.wallAlbedo)` | 平面 x=-2，y∈[0,3]，z∈[-2.5,1.5] | 西侧建筑一层立面的一段（与相邻店铺墙面齐平）；法线 +X；反射率 = `state.wallAlbedo`（实验三红/蓝切换）；Q(-2,1,-0.7) 在墙面上 |
-| #10 西侧店铺 | `makeWestShops` | 墙体 x∈[-5.0,-2.0]：北段 z∈[-5.6,-2.5] 高 4.9；#9 上方二层 y∈[3,4.7]；南段 z∈[1.5,8.3] 高 4.4 | 立面 x=-2.0 朝 +X；#9 反光墙是这排楼一层的墙面 |
-| #11 东侧店铺 | `makeEastShops` | 墙体 x∈[5.2,8.0]：北段 z∈[-5.6,-1.6] 高 4.2；中段 z∈[-1.6,2.2] 高 5.1；南段 z∈[2.2,8.3] 高 4.5 | 立面 x=5.2 朝 -X |
-| #12 北端茶楼 | `makeNorthHouse` | 墙体 x∈[-2.0,5.2]，y∈[0,5.0]，z∈[-8.0,-5.6] | 立面 z=-5.6 朝 +Z，封住巷子北口；位于三件展品与雨棚后方 |
-| #13 坡屋顶 | `makeAlleyRoofs` | 7 组双坡屋顶（西 3、东 3、北 1） | 深灰瓦面，带出檐 0.25–0.3 m、檐底与山墙；屋脊高 5.35–6.25 m |
-| #14 木构 | `makeShopWood` | 三面立面 | 木门 7 樘、木格窗（四框 + 十字窗棂 + 窗台）、腰梁 / 檐梁与分间角柱；#9 两侧立柱把它框进同一栋楼 |
-| #15 街面点缀 | `makeStreetAccents` | 三面立面 | 7 个红色遮阳雨棚、14 只红灯笼（细吊杆 + 球体，挂在腰梁下） |
+| #1 小奶娃 | 茶室 | `little.obj` | (-3.42, 0.010, 7.04) |
+| #2 奶蛋 | 北侧雨棚 | `naidan.obj` | (0.95, 0.009, -4.15) |
+| #3 奶娃 | 荷塘 | `naiwa.obj` | (8.38, 0.022, -6.36) |
+
+- 模型的顶点先绕 Y 轴旋转，再平移至各自展位。法线只应用旋转。奶蛋的伞杆穿过掌心，伞面和弯柄按同一根轴定位。
+- #4 雨棚由 4×4 个控制点生成双三次 Bézier 曲面。每个方向细分 8 段得到 128 个三角形，16 段得到 512 个。
+- #5 的地面向东扩展时保留原实验区的三角形划分。#6 挡板、#7 路灯、#8 条纹招牌和 #9 反光墙沿用实验坐标。
+- #10～#14 为建筑和木构，#15 合并街景与展台，用标牌贴图和附加的一行色块区分材质。场景仍输出 15 个对象。
 
 实验一自测：招牌上沿 A→D 共 1.2 m，z=6.0 处 u=(6.6-6.0)/1.2=0.5，v=0，与计划书 I 点 UV=(0.5,0) 一致。
 
 - **资源路径**：`loadObj(path, id)` 按传入路径读取 OBJ/MTL；`buildScene` 自动在 `STREET_ASSETS_DIR` 环境变量、
   `assets`、`../assets`、`../../assets`、`../../../assets` 中定位资源目录；CMake 构建后会把 `assets/` 复制到
   `street.exe` 同目录，所以双击运行、ctest（工作目录固定为仓库根）、从仓库根运行都能找到资源。
-- **重新生成 / 替换资源**：
-  - 两张场景纹理：`python tools/gen_textures.py`（纯标准库）。
-  - 展品模型：`python tools/glb_to_obj.py <input.glb> assets/models/<name> <目标高度m> --grid <N> --max-tex 512`
-    （需要 ffmpeg 解码 GLB 内嵌 JPEG/PNG；`--grid 0` 为不减面，减面档位与来源见 `assets/models/NOTICE.md`）。
-  - 三件展品 OBJ 合计 7,943 面 + 黑伞 232 面，加上巷子建筑群（墙体、坡屋顶、木构、灯笼共约 5,100 面）后
-    整场景 **13,321 三角形 / 15 个对象**；这是为 CPU 光追（320×240 + 一次回弹）留的预算，加细节时别失控。
+- 砖面与条纹由 `tools/gen_textures.py` 生成，标牌由 `tools/signs.ps1` 生成。已有贴图可直接使用。
 - **扩展提示**：`loadObj` 支持 `v/vt/vn/f`、`f v/vt/vn`、`f v//vn`、`f v`、负索引（相对末尾）、多边形扇形三角化、
   `mtllib`/`usemtl`（取首个材质）与 `map_Kd`（仅 `.ppm`）；UV、法线索引缺失时记为 -1。
 
@@ -157,6 +142,9 @@ ctest --test-dir build -C Debug --output-on-failure
 
 | 键 | 作用 |
 |---|---|
+| `4` `5` | 查看南侧街景、候车亭 |
+| `7` `8` `9` | 查看小奶娃、奶蛋、奶娃 |
+| `6` | 回到原自动路线起点 |
 | `1` `2` `3` | 复位到实验一 / 二 / 三的改前态 |
 | `Enter` | 切换当前实验的改前 / 改后态 |
 | `F` | 切换着色模式 Flat → Gouraud → Phong |
@@ -166,7 +154,7 @@ ctest --test-dir build -C Debug --output-on-failure
 | `H` | 回到 S=(0,1.5,4) 并看向 P=(0,0,0) |
 | `Esc` | 退出 |
 
-按键统一由 `handleKey`（陈方卓）处理；`main.cpp` 监听后转发并调用 `glutPostRedisplay`，
+展位预览与返回键由 `main.cpp` 处理。原有实验和漫游按键仍转发给 `handleKey`（陈方卓），
 挡板 / 灯 / 墙色或实验变化时重新 `buildScene`。
 
 ## 三个实验

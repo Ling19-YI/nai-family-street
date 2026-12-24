@@ -1,8 +1,0 @@
-# nailong <- Naiwa Hub (Photo pigments)；转换/减面：tools/glb_to_obj.py
-newmtl nailong
-Ka 0.10 0.10 0.10
-Kd 1.0 1.0 1.0
-Ks 0.16 0.16 0.16
-Ns 24.0
-illum 2
-map_Kd nailong.ppm

@@ -8,7 +8,7 @@
 输出:
   <前缀>.obj / <前缀>.mtl / <前缀>.ppm
 说明:
-  * 仅处理单材质模型（本组三件展品都满足）；贴图取 baseColorTexture，
+  * 处理奶蛋和奶娃的单材质模型，小奶娃使用 little_to_obj.py；贴图取 baseColorTexture，
     没有则回退到 emissiveTexture（奶蛙 GLB 的配色烘焙在自发光贴图里）。
   * 统一缩放至目标高度、脚底 minY=0、XZ 居中；面朝 +Z。
 """

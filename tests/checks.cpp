@@ -283,32 +283,40 @@ void checkCanopy() {
 }
 
 void checkLoadObjAssets() {
-    Mesh nl = loadObj("assets/models/nailong.obj", 1);
+    Mesh nl = loadObj("assets/models/little.obj", 1);
     Mesh nd = loadObj("assets/models/naidan.obj", 2);
     Mesh nw = loadObj("assets/models/naiwa.obj", 3);
     CHECK(nl.object == 1 && nd.object == 2 && nw.object == 3);
-    CHECK(nl.name == "nailong" && nd.name == "naidan" && nw.name == "naiwa");
+    CHECK(nl.name == "little" && nd.name == "naidan" && nw.name == "naiwa");
     CHECK(nl.faces.size() > 500 && nd.faces.size() > 500 && nw.faces.size() > 500);
-    CHECK(!nl.uvs.empty() && !nl.normals.empty());
-    // 三件展品来自 Naiwa Hub 的 GLB 转换（tools/glb_to_obj.py 减面到千级三角形，保证 CPU 光追可跑）；
-    // 每件自带一张 map_Kd 贴图（PPM），MTL 的 Kd 为白色，颜色全在贴图里。
-    CHECK(nl.material.texture && nl.material.texture->width == 512 && nl.material.texture->height == 512);
+    CHECK(nl.positions.size()==68910 && nl.normals.size()==nl.positions.size());
+    // 三件模型均通过 OBJ / MTL 读取 UV 和线性 PPM 贴图。
+    CHECK(!nl.uvs.empty() && nl.material.texture && nl.material.texture->width == 1536 &&
+          nl.material.texture->height == 1024 && nl.material.texture->pixels.size()==1536u*1024u);
+    if(nl.material.texture && nl.faces.size()==137658){
+        Scene local;
+        local.meshes.push_back(nl);
+        const auto body=nearest(local,{{0,.8f,3},{0,0,-1}});
+        CHECK(body && body->texColor.r>.7f && body->texColor.g>.4f && body->texColor.b<.35f);
+        for (float x : {-.222f,.216f}) {
+            const auto pupil=nearest(local,{{x,1.249f,3},{0,0,-1}});
+            CHECK(pupil && pupil->texColor.r<.15f && pupil->texColor.g<.15f);
+        }
+    }
     CHECK(nd.material.texture && nd.material.texture->width == 512 && nd.material.texture->height == 341);
     CHECK(nw.material.texture && nw.material.texture->width == 512 && nw.material.texture->height == 512);
-    CHECK(!nl.material.texture->pixels.empty() && !nd.material.texture->pixels.empty() &&
+    CHECK(!nd.material.texture->pixels.empty() &&
           !nw.material.texture->pixels.empty());
-    // 减面后总面数控制在 1 万以内（供实验三 CPU 光追）
-    CHECK(nl.faces.size() >= 1000 && nl.faces.size() <= 5000);
-    CHECK(nd.faces.size() >= 1000 && nd.faces.size() <= 5000);
-    CHECK(nw.faces.size() >= 1000 && nw.faces.size() <= 5000);
-    CHECK(nl.faces.size() + nd.faces.size() + nw.faces.size() < 10000);
-    // 脚底贴地、身高可辨认；三件轮廓不同（奶龙最高、奶蛋最矮）
+    CHECK(nl.faces.size()==137658);
+    CHECK(nd.faces.size()==35628);
+    CHECK(nw.faces.size()==62594);
+    // 脚底贴地、身高可辨认；三件轮廓不同（小奶娃最矮、荷塘奶娃最高）
     const Bounds bn = boundsOf(nl);
     const Bounds bd = boundsOf(nd);
     const Bounds bw = boundsOf(nw);
     CHECK(nearf(bn.lo.y, 0.0f, 0.02f) && nearf(bd.lo.y, 0.0f, 0.02f) && nearf(bw.lo.y, 0.0f, 0.02f));
-    CHECK(bn.hi.y > 1.8f && bd.hi.y > 1.4f && bw.hi.y > 1.5f);
-    CHECK(bn.hi.y > bd.hi.y + 0.3f);
+    CHECK(nearf(bn.hi.y,1.53f) && nearf(bd.hi.y,1.65f) && nearf(bw.hi.y,1.85f));
+    CHECK(bn.hi.y+0.1f < bd.hi.y && bd.hi.y+0.15f < bw.hi.y);
     CHECK(nl.faces.size() != nd.faces.size() && nd.faces.size() != nw.faces.size());
     // 角点索引全部有效
     bool valid = true;
@@ -433,7 +441,7 @@ void checkBuildScene() {
                     }
                 }
             }
-            CHECK(blackCorners >= 600);                     // 伞约 232 个三角形 → 696 个角点
+            CHECK(blackCorners >= 9000);                    // 双面伞布和弯柄共用原黑色纹素
             CHECK(egg->material.texture != nullptr);
             if (egg->material.texture) {
                 const Texture &tx = *egg->material.texture;
@@ -495,9 +503,19 @@ void checkBuildScene() {
         CHECK(facing);
     }
 
+    // 模型脚底接触各自的台面，三展点互不重叠。
+    const Mesh *a=findMesh(sc,1), *b=findMesh(sc,2), *c=findMesh(sc,3);
+    CHECK(a && b && c);
+    if(a && b && c){
+        auto first=boundsOf(*a), second=boundsOf(*b), third=boundsOf(*c);
+        CHECK(nearf(first.lo.y,.010f,1e-4f) && nearf(second.lo.y,.009f,1e-4f) && nearf(third.lo.y,.022f,1e-4f));
+        CHECK(first.lo.z > second.hi.z + 6 && third.lo.x > second.hi.x + 4);
+    }
+    const auto *streetParts=findMesh(sc,15);
+    CHECK(streetParts && streetParts->material.texture && streetParts->material.texture->height==1537);
     // 复位后对象编号与名称保持不变
     const char *names[15] = {
-        "nailong", "naidan", "naiwa", "canopy", "brick-plaza",
+        "little", "naidan", "naiwa", "canopy", "brick-plaza",
         "baffle", "street-lamp", "stripe-sign", "west-wall",
         "west-shops", "east-shops", "north-house", "alley-roofs", "shop-wood", "street-accents",
     };

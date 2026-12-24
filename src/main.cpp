@@ -20,6 +20,7 @@ struct App {
     State state;
     int subdivisions = 8;               // 雨棚每个方向的段数（8 -> 128 个三角形）
     bool touring = true;                // 自动沿路线漫游（按 1/2/3 进实验后停止，按 H 回到路线）
+    bool preview = false;               // 独立展位检查，不改动自动路线
     int lastMs = 0;                     // 上一帧时刻（glutGet(GLUT_ELAPSED_TIME)）
 };
 
@@ -35,6 +36,35 @@ bool sceneInputsChanged(const State &a, const State &b) {
            a.light.x != b.light.x || a.light.y != b.light.y || a.light.z != b.light.z ||
            a.wallAlbedo.r != b.wallAlbedo.r || a.wallAlbedo.g != b.wallAlbedo.g ||
            a.wallAlbedo.b != b.wallAlbedo.b;
+}
+
+// 仅用于检查场景装配。沿用原有 State、单点光和 render，独立于实验快照与 follow。
+State sceneView(int key) {
+    State s = preset(0, false);
+    s.paused = true;
+    switch (key) {
+    case '4': // 南侧街景
+        s.camera = Camera{{-.95f,2.32f,20.65f},{-.35f,1.76f,6}};
+        s.light = {3.1f,7.6f,16.2f}; s.exposure = 2.87f;
+        break;
+    case '5': // 候车亭
+        s.camera = Camera{{.12f,1.55f,13.15f},{4.48f,1.43f,6.63f}};
+        s.light = {2.2f,5.2f,12.9f}; s.exposure = 1.85f;
+        break;
+    case '7': // 小奶娃
+        s.camera = Camera{{-1.86f,1.34f,9.27f},{-3.40f,1.005f,7.08f}};
+        s.light = {-.36f,3.4f,11.1f}; s.exposure = 1.18f;
+        break;
+    case '8': // 奶蛋和伞
+        s.camera = Camera{{1.36f,1.38f,-1.22f},{1.19f,1.23f,-4.15f}};
+        s.light = {2.65f,2.86f,.85f}; s.exposure = 1.09f;
+        break;
+    case '9': // 奶娃
+        s.camera = Camera{{7.6f,1.27f,-4.12f},{8.38f,1.02f,-6.36f}};
+        s.light = {6.35f,3.48f,-1.41f}; s.exposure = 1.27f;
+        break;
+    }
+    return s;
 }
 
 #if defined(STREET_HAS_GLUT)
@@ -68,7 +98,7 @@ void advanceTour(int /*value*/) {
 void display() {
     // 每帧：CPU 渲染三维场景为图像，再叠加二维导航小地图，最后整幅像素输出。
     Image frame = render(g_app.scene, g_app.state);
-    if (!g_app.state.showShadowMap) {
+    if (!g_app.preview && !g_app.state.showShadowMap) {
         drawMap(frame, g_app.state);    // M 灯深度图预览时不叠小地图，避免压住深度图
     }
 
@@ -100,7 +130,21 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
         std::exit(0);
     }
     const State before = g_app.state;
-    handleKey(static_cast<int>(key), g_app.state);   // 1~3 复位 / Enter 前后态 / Space / H / F / M / T
+    if (key >= '4' && key <= '9') {
+        g_app.preview = key != '6';
+        g_app.state = g_app.preview ? sceneView(key) : preset(0, false);
+        g_app.touring = !g_app.preview;
+    } else {
+        // 退出定点预览时先复位灯位、曝光等，避免带入队友的路线和实验。
+        if (g_app.preview && (key == ' ' || key == 'H' || key == 'h' ||
+                              key == 13 || key == 10 || (key >= '1' && key <= '3'))) {
+            g_app.preview = false;
+            g_app.state = preset(0, false);
+            g_app.state.paused = (key == ' ');
+            g_app.touring = true;
+        }
+        handleKey(static_cast<int>(key), g_app.state);
+    }
     if (key == '1' || key == '2' || key == '3') {
         g_app.touring = false;          // 进入实验模式：相机由 preset 固定，不再自动漫游
     } else if (key == 'H' || key == 'h') {

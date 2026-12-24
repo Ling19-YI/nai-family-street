@@ -1,22 +1,37 @@
-# 展品模型来源与说明（NOTICE）
+# 展品模型来源与转换
 
-`nailong.*` / `naidan.*` / `naiwa.*` 三组文件（OBJ + MTL + PPM）由 Naiwa Hub 社区站的 GLB 转换而来：
+| 展位 | 文件名 | Naiwa Hub 角色 | 三角面 | 展示高度 |
+|---|---|---|---:|---:|
+| 01 茶室 · 小奶娃 | `little.obj` | [小奶蛙 Little Naiwa](https://naiwahub.com/zh/assets?character=little) | 137,658 | 1.53 m |
+| 02 雨棚 · 奶蛋 | `naidan.obj` | [奶蛋 NaiDan](https://naiwahub.com/zh/assets?character=egg) | 35,628 | 1.65 m |
+| 03 荷塘 · 奶娃 | `naiwa.obj` | [奶蛙 Naiwa](https://naiwahub.com/zh/assets?character=frog) | 62,594 | 1.85 m |
 
-| 对象编号 | 文件前缀 | 来源角色（站内名） | 原 GLB |
-|---|---|---|---|
-| #1 奶龙 | `nailong` | 奶龙 Nailong（客串角色） | `dragon.glb` (55,016 三角面) |
-| #2 奶蛋 | `naidan` | 奶蛋 NaiDan | `egg.glb` (35,628 三角面) |
-| #3 奶娃 | `naiwa` | 奶蛙 Naiwa（作业中作「奶娃」） | `frog.glb` (62,594 三角面) |
+三份模型合计 235,880 个三角面，未做顶点聚类。展签沿用本作业的“小奶娃”和“奶娃”写法。实验编号 #1、#2、#3 保持原顺序。三个模型的脚底均位于局部坐标 y=0，朝向 +Z。
 
-- 来源页面：<https://naiwahub.com/zh/assets>（站点为**非官方社区整理站**，使用条款见 <https://naiwahub.com/zh/terms>）
-- 下载日期：2026-12-22
-- 转换工具：`tools/glb_to_obj.py`（纯标准库 + ffmpeg 解贴图）
-  - 原始 GLB 三角面过多，CPU 光追实验（320×240）跑不动，因此用顶点聚类减面到千级三角形
-    （保留角点 UV/法线，贴图基本不跑位）：`--grid 24`（奶龙 2467 面）/ `--grid 22`（奶蛋 3372 面）/ `--grid 26`（奶娃 2104 面）。
-  - 贴图从 GLB 内嵌 JPEG/PNG 解码、缩到最长边 512 后写成 PPM（原站 GLB 为单材质，奶蛙配色在其
-    emissive 贴图里，转换脚本已回退读取 emissiveTexture）。
-  - 每个模型统一缩放：奶龙 2.10 m、奶蛋 1.65 m、奶娃 1.85 m；脚底 y=0、XZ 居中、面朝 +Z。
-- **权利说明**：Naiwa Hub 声明其不拥有原角色/作品权利，收录与可下载不代表取得商用、改编等授权；
-  素材权利归各权利人。本仓库中的这三份模型仅用于课程 PBL 作业的非商业展示，并在此注明来源；
-  如权利人提出异议会立即移除，换成原创占位模型。
-- 被替换的原创占位模型生成脚本已移除（纹理仍由 `tools/gen_textures.py` 生成）。
+## 第一站的实际处理
+
+原始下载中途断开。本版用 little.glb 前 2,113,536 字节中的 59,087 个身体顶点及其法线，通过 Delaunay 四面体和有向法线重新确定 118,170 个身体三角形。检查确认无闲置顶点，每条边有两个方向相反的邻面。原始三角形连法可能不同。嘴与左眼使用已下载的原始网格。右眼按模型头部记录的包围盒由左眼镜像拟合，身体缺失的 21,282 个颜色样本由镜像邻点插值。全身共 68,910 个顶点。以上是重建版，未把相同面数视为与源文件完全一致的证据。
+
+用相同版本的完整 GLB 在工程根目录运行 `python tools/restore_little.py little.glb assets/models/little` 可复现本版，离线转换需要 NumPy、SciPy、Numba 和 xatlas 0.0.11。脚本对文件前缀进行校验，只读取本次收到的数据。
+
+## 使用完整源文件转换
+
+在工程根目录使用 Python 3 运行以下命令，将输入文件换成对应 GLB 的本机路径。程序运行时直接加载 OBJ、MTL 和已有贴图。
+
+```text
+python tools/little_to_obj.py little.glb assets/models/little
+python tools/glb_to_obj.py egg.glb assets/models/naidan 1.65 --grid 0 --max-tex 512
+python tools/glb_to_obj.py frog.glb assets/models/naiwa 1.85 --grid 0 --max-tex 512
+```
+
+小奶娃来自 2026-12-24 选定的 [little.glb](https://naiwahub.com/brand/character-asset-files/df32646042342bf50e1e9f851acb813a35f9ce709ef014425b80214cc2d39a38/little.glb)。完整文件转换脚本按模型节点合并微笑的嘴、双眼与身体四个部件，保留各自的相对位置和法线。颜色取自 GLB 的 COLOR_0 与材质基色。两条转换路径都会调用 `tools/bake_little.py`，通过 xatlas 展开身体，给两只眼睛各留一块独立的圆形 UV 区域。按三角形重心坐标将颜色烘焙到一张 1536 × 1024 的线性 RGB 贴图中。按课程原版采样约定，UV 的 v = 0 位于图像顶部。
+
+## 使用贴图版
+
+将 `little.obj`、`little.mtl` 和 `little.ppm` 放在同一目录，场景中用 `loadObj` 读取 `little.obj`。OBJ 的 v 记录只有三个空间坐标，三角面按位置、UV、法线分别索引。MTL 的 `map_Kd` 以相对路径读取 P6 格式的 PPM。运行时不依赖 GLB、Python 或顶点色扩展。
+
+奶蛋和奶娃沿用 2026-12-22 下载的模型。转换工具使用 ffmpeg 解码贴图，最长边为 512 像素。奶娃的配色从 emissiveTexture 读取。奶蛋的手臂、手掌、伞布、伞杆、伞骨和弯柄在 `src/scene/street.inl` 生成并随展位共同定位。
+
+## 使用范围
+
+[Naiwa Hub](https://naiwahub.com/zh/assets) 为社区整理站。原角色和素材权利归各自权利人，下载不代表已获商用或改编授权。本工程用于非商业课程展示。另作使用时请核对[站点条款](https://naiwahub.com/zh/terms)和原作者的说明。
