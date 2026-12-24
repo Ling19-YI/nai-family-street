@@ -3,9 +3,10 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：场景与资源已完成（feat/scene）**。scene 模块 3 个函数（`loadObj` / `canopy` / `buildScene`）
-已实现；三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹
-两张程序纹理已入库；其余模块 14 个函数待组员实现，渲染、交互与实测记录仍需联调。
+**当前状态：scene / tour / pipeline 已完成（共 13 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+tour 3 个（`follow` / `drawMap` / `handleKey`）与 pipeline 3 个（`transform` / `clipCull` / `cutNear`）已实现并合并；
+三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
+`main.cpp` 已接入 30fps 漫游推进与按键转发。剩 raster 2、light 3、trace 3 共 8 个函数待组员实现。
 
 ## 目录结构
 
@@ -75,13 +76,14 @@ ctest --test-dir build -C Debug --output-on-failure
 | 模块 | 文件 | 负责人 | 函数 | 状态 |
 |---|---|---|---|---|
 | scene | `src/scene/scene.cpp` | 胡智杰 | `loadObj`（已有） `canopy`（已有） `buildScene`（已有） | 3 已有 / 0 待写 |
-| pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform` `clipCull` `cutNear` | 待写 |
+| pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform`（已有） `clipCull`（已有） `cutNear`（已有） | 3 已有 / 0 待写 |
 | raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture` `rasterize` | 1 已有 / 2 待写 |
-| tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow` `drawMap` `handleKey` | 1 已有 / 3 待写 |
+| tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow`（已有） `drawMap`（已有） `handleKey`（已有） | 4 已有 / 0 待写 |
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap` `direct` `render` | 1 已有 / 3 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest` `oneBounce` `trace` `logRow`（已有） | 1 已有 / 3 待写 |
 
-合计 21 个函数：已有 7 个（scene 3 + 其余 4），待写 14 个。每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
+合计 21 个函数：已有 13 个（scene 3 + pipeline 3 + tour 4 + 其余 3），待写 8 个（raster 2、light 3、trace 3）。
+每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
 ## 统一约定
@@ -92,6 +94,15 @@ ctest --test-dir build -C Debug --output-on-failure
   `Image/DepthMap`（任颖、黄邵辉 → 主程序）。
 - 三维计算全部在 CPU 模块内完成；OpenGL/GLUT 只负责窗口、键盘、二维投影与像素输出。
 - 对象编号固定：#1 奶龙、#2 奶蛋、#3 奶娃、#4 雨棚、#5 砖纹广场、#6 挡板、#7 路灯、#8 条纹招牌、#9 反光墙。
+- **pipeline → raster 的裁剪空间约定**（何朗熙实现，胡梓悦 / 任颖 / 黄邵辉对接）：
+  - `transform` 写入的 `clip = (x, y, z, w)` 中，`w` 是沿视轴正向深度（米）；
+    `(x/w, y/w) ∈ [-1,1]²` 为 NDC（x 向右、y 向上）；`z/w ∈ [-1,1]`（近 −1、远 +1）。
+  - `clipCull` 的输入 / 输出顶点 `clip` 都是**透视除法前**的齐次坐标；输出已做六面裁剪
+    （`-w ≤ x,y,z ≤ w`）与背面剔除（NDC 中逆时针为正面，与场景"几何法线 = (p1−p0)×(p2−p0) 朝外"一致）；
+    `position / normal / uv / color` 仍是世界属性。
+  - `rasterize` 的屏幕映射按左上原点：`sx = (ndc_x*0.5 + 0.5) * W`、`sy = (0.5 - ndc_y*0.5) * H`；
+    深度直接取 `clip.w`（正向、越大越远）；透视校正对 `uv/w`、`1/w` 插值后用 `recoverUV` 还原。
+  - 灯视角（`shadowMap`）复用同一 `transform` / `clipCull`，深度图存 `clip.w`。
 
 ## 场景与资源（scene，胡智杰）
 
