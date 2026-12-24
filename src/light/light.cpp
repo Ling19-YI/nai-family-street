@@ -414,10 +414,11 @@ Image render(const Scene &scene, const State &state) {
         }
     }
 
-    // 材质表（对象编号 1～9），高光参数从这里的 specular / shininess 取
-    std::array<const Material *, 10> materials{};
+    // 材质表（#1～#9 实验对象 + #10～#15 巷子建筑），高光参数从这里的 specular / shininess 取
+    constexpr int kMaxObjectId = 32;
+    std::array<const Material *, kMaxObjectId> materials{};
     for (const Mesh &mesh : scene.meshes) {
-        if (mesh.object >= 1 && mesh.object <= 9 && materials[mesh.object] == nullptr) {
+        if (mesh.object >= 1 && mesh.object < kMaxObjectId && materials[mesh.object] == nullptr) {
             materials[mesh.object] = &mesh.material;
         }
     }
@@ -453,7 +454,7 @@ Image render(const Scene &scene, const State &state) {
                     const V3 toEye = normalize3(sub3(state.camera.position, f.position));
                     const V3 half = normalize3(add3(l, toEye));
                     const Material *mat =
-                        (f.object >= 1 && f.object <= 9) ? materials[f.object] : nullptr;
+                        (f.object >= 1 && f.object < kMaxObjectId) ? materials[f.object] : nullptr;
                     const RGB specular = mat ? mat->specular : RGB{0.2f, 0.2f, 0.2f};
                     const float shininess = mat ? mat->shininess : 32.0f;
                     const float specFactor =

@@ -97,10 +97,11 @@ std::vector<Fragment> rasterize(const std::vector<Tri> &tris, const Scene &scene
     }
 
     // Tri 只保存对象编号，材质需要从 Scene 的对应 Mesh 取得。
-    // 对象编号固定为 1～9，用小数组避免每个三角形遍历全部 Mesh。
-    std::array<const Material *, 10> materials{};
+    // 对象编号为小整数（#1～#9 实验对象 + #10～#15 巷子建筑），用小数组避免每个三角形遍历全部 Mesh。
+    constexpr int kMaxObjectId = 32;
+    std::array<const Material *, kMaxObjectId> materials{};
     for (const Mesh &mesh : scene.meshes) {
-        if (mesh.object >= 1 && mesh.object <= 9 &&
+        if (mesh.object >= 1 && mesh.object < kMaxObjectId &&
             materials[static_cast<std::size_t>(mesh.object)] == nullptr) {
             materials[static_cast<std::size_t>(mesh.object)] = &mesh.material;
         }
@@ -157,7 +158,7 @@ std::vector<Fragment> rasterize(const std::vector<Tri> &tris, const Scene &scene
 
         const Material defaultMaterial;
         const Material *material = &defaultMaterial;
-        if (tri.object >= 1 && tri.object <= 9 &&
+        if (tri.object >= 1 && tri.object < kMaxObjectId &&
             materials[static_cast<std::size_t>(tri.object)] != nullptr) {
             material = materials[static_cast<std::size_t>(tri.object)];
         }

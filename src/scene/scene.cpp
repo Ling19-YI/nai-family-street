@@ -282,11 +282,14 @@ void addSphere(Mesh &mesh, const V3 &c, float r, int seg, int stacks) {
 
 // ---------------------------------------------------------------------------
 // #4 雨棚控制网：4×4 双三次 Bézier 控制点（米）
-//   沿 X 覆盖 -5..5（三座展台都在其下），沿 Z 覆盖 -5.2..-2.0；
-//   Y 在 2.95..3.85 之间起伏形成波浪。法线统一朝下（游客从下方仰视）。
+//   沿 X 覆盖 -1.8..5.0（横跨两侧建筑之间的巷子，罩住三座展台；两端各留 0.2m 与墙面脱开），
+//   沿 Z 覆盖 -5.2..-2.0；Y 在 2.95..3.85 之间起伏形成波浪。法线统一朝下（游客从下方仰视）。
 // ---------------------------------------------------------------------------
 
-constexpr float kCanopyX[4] = {-5.0f, -5.0f / 3.0f, 5.0f / 3.0f, 5.0f};
+constexpr float kCanopyX0 = -1.8f;
+constexpr float kCanopyX1 = 5.0f;
+constexpr float kCanopyX[4] = {kCanopyX0, kCanopyX0 + (kCanopyX1 - kCanopyX0) / 3.0f,
+                               kCanopyX0 + 2.0f * (kCanopyX1 - kCanopyX0) / 3.0f, kCanopyX1};
 constexpr float kCanopyZ[4] = {-2.0f, -2.0f - 3.2f / 3.0f, -2.0f - 6.4f / 3.0f, -5.2f};
 constexpr float kCanopyY[4][4] = {
     {3.15f, 3.65f, 3.15f, 3.65f},
@@ -448,6 +451,391 @@ Mesh makeWall(const RGB &albedo) {
     const V2 uv[4] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
     const V3 n[4] = {{1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}};
     addQuadAuto(m, p, uv, n);
+    return m;
+}
+
+// ---------------------------------------------------------------------------
+// 街头巷子：两侧连续建筑 + 北端挡头房（#10～#15）
+//   巷子净宽 x∈[-2.0, 5.2]（西侧建筑立面 x=-2.0，东侧立面 x=5.2），z∈[-5.6, 8.3]；
+//   #9 反光墙正好嵌在西侧建筑一层立面中（z∈[-2.5,1.5]、y∈[0,3]），其上是同一栋楼
+//   的二层（y∈[3,4.7]），不再是广场中间独立凸出的一面墙。
+//   #10 西侧店铺墙体、#11 东侧店铺墙体、#12 北端茶楼墙体、#13 坡屋顶与檐口、
+//   #14 木门 / 木窗 / 梁柱、#15 遮阳雨棚与红灯笼。
+// ---------------------------------------------------------------------------
+
+void addBoxSpan(Mesh &m, float x0, float x1, float y0, float y1, float z0, float z1) {
+    addBox(m, V3{0.5f * (x0 + x1), 0.5f * (y0 + y1), 0.5f * (z0 + z1)},
+           V3{0.5f * (x1 - x0), 0.5f * (y1 - y0), 0.5f * (z1 - z0)});
+}
+
+// 沿 Z 延伸的双坡屋顶（屋脊沿 Z）：x0/x1 为后檐 / 前檐，ridgeX 为屋脊，z0..z1 为长度
+void addRoofZ(Mesh &m, float x0, float x1, float ridgeX, float eaveY, float ridgeY,
+              float z0, float z1) {
+    const V3 b0{x0, eaveY, z0}, b1{x0, eaveY, z1};
+    const V3 f0{x1, eaveY, z0}, f1{x1, eaveY, z1};
+    const V3 r0{ridgeX, ridgeY, z0}, r1{ridgeX, ridgeY, z1};
+    const float dy = ridgeY - eaveY;
+    const V3 nBack = norm3(V3{-dy, ridgeX - x0, 0.0f});
+    const V3 nFront = norm3(V3{dy, x1 - ridgeX, 0.0f});
+    const V3 nDown{0.0f, -1.0f, 0.0f};
+    const V3 nZm{0.0f, 0.0f, -1.0f};
+    const V3 nZp{0.0f, 0.0f, 1.0f};
+    const V2 uv4[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    const V2 uv3[3] = {{0, 0}, {1, 0}, {0.5f, 1}};
+    {
+        const V3 p[4] = {b0, b1, r1, r0};
+        const V3 n[4] = {nBack, nBack, nBack, nBack};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[4] = {f1, f0, r0, r1};
+        const V3 n[4] = {nFront, nFront, nFront, nFront};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[4] = {b0, f0, f1, b1};        // 檐底（从街上看得到的过梁底面）
+        const V3 n[4] = {nDown, nDown, nDown, nDown};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[3] = {b0, r0, f0};            // z0 山墙
+        const V3 n[3] = {nZm, nZm, nZm};
+        addTriAuto(m, p, uv3, n);
+    }
+    {
+        const V3 p[3] = {f1, r1, b1};            // z1 山墙
+        const V3 n[3] = {nZp, nZp, nZp};
+        addTriAuto(m, p, uv3, n);
+    }
+}
+
+// 沿 X 延伸的双坡屋顶（屋脊沿 X）：zBack/zFront 为后檐 / 前檐，ridgeZ 为屋脊
+void addRoofX(Mesh &m, float x0, float x1, float zBack, float zFront, float ridgeZ,
+              float eaveY, float ridgeY) {
+    const V3 b0{x0, eaveY, zBack}, b1{x1, eaveY, zBack};
+    const V3 f0{x0, eaveY, zFront}, f1{x1, eaveY, zFront};
+    const V3 r0{x0, ridgeY, ridgeZ}, r1{x1, ridgeY, ridgeZ};
+    const float dy = ridgeY - eaveY;
+    const V3 nFront = norm3(V3{0.0f, zFront - ridgeZ, dy});
+    const V3 nBack = norm3(V3{0.0f, zBack - ridgeZ, dy});
+    const V3 nDown{0.0f, -1.0f, 0.0f};
+    const V3 nXm{-1.0f, 0.0f, 0.0f};
+    const V3 nXp{1.0f, 0.0f, 0.0f};
+    const V2 uv4[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    const V2 uv3[3] = {{0, 0}, {1, 0}, {0.5f, 1}};
+    {
+        const V3 p[4] = {f0, f1, r1, r0};
+        const V3 n[4] = {nFront, nFront, nFront, nFront};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[4] = {b1, b0, r0, r1};
+        const V3 n[4] = {nBack, nBack, nBack, nBack};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[4] = {b0, b1, f1, f0};
+        const V3 n[4] = {nDown, nDown, nDown, nDown};
+        addQuadAuto(m, p, uv4, n);
+    }
+    {
+        const V3 p[3] = {b0, f0, r0};            // x0 山墙
+        const V3 n[3] = {nXm, nXm, nXm};
+        addTriAuto(m, p, uv3, n);
+    }
+    {
+        const V3 p[3] = {f1, b1, r1};            // x1 山墙
+        const V3 n[3] = {nXp, nXp, nXp};
+        addTriAuto(m, p, uv3, n);
+    }
+}
+
+// 贴在 X 向立面（faceX）上的盒体：dir=+1 朝 +X（西侧立面），dir=-1 朝 -X（东侧立面）
+void addFacadeBoxX(Mesh &m, float faceX, float dir, float outD, float inD,
+                   float y0, float y1, float z0, float z1) {
+    float x0, x1;
+    if (dir > 0.0f) {
+        x0 = faceX - inD;
+        x1 = faceX + outD;
+    } else {
+        x0 = faceX - outD;
+        x1 = faceX + inD;
+    }
+    addBoxSpan(m, x0, x1, y0, y1, z0, z1);
+}
+
+// 贴在 Z 向立面（faceZ）上的盒体：dir=+1 朝 +Z（北端茶楼朝南的立面）
+void addFacadeBoxZ(Mesh &m, float faceZ, float dir, float outD, float inD,
+                   float x0, float x1, float y0, float y1) {
+    float z0, z1;
+    if (dir > 0.0f) {
+        z0 = faceZ - inD;
+        z1 = faceZ + outD;
+    } else {
+        z0 = faceZ - outD;
+        z1 = faceZ + inD;
+    }
+    addBoxSpan(m, x0, x1, y0, y1, z0, z1);
+}
+
+// 木格窗：四边外框 + 一竖一横窗棂 + 窗台（墙面本色充当窗纸）
+void addWindowX(Mesh &wood, float faceX, float dir, float zc, float w, float yc, float h) {
+    const float bar = 0.07f;
+    const float yb = yc - 0.5f * h, yt = yc + 0.5f * h;
+    const float zb = zc - 0.5f * w, zt = zc + 0.5f * w;
+    addFacadeBoxX(wood, faceX, dir, 0.07f, 0.02f, yb, yt, zb, zb + bar);
+    addFacadeBoxX(wood, faceX, dir, 0.07f, 0.02f, yb, yt, zt - bar, zt);
+    addFacadeBoxX(wood, faceX, dir, 0.07f, 0.02f, yt - bar, yt, zb + bar, zt - bar);
+    addFacadeBoxX(wood, faceX, dir, 0.07f, 0.02f, yb, yb + bar, zb + bar, zt - bar);
+    addFacadeBoxX(wood, faceX, dir, 0.04f, 0.02f, yb + bar, yt - bar, zc - 0.022f, zc + 0.022f);
+    addFacadeBoxX(wood, faceX, dir, 0.04f, 0.02f, yc - 0.022f, yc + 0.022f, zb + bar, zt - bar);
+    addFacadeBoxX(wood, faceX, dir, 0.14f, 0.02f, yb - 0.08f, yb, zb - 0.09f, zt + 0.09f);
+}
+
+void addWindowZ(Mesh &wood, float faceZ, float dir, float xc, float w, float yc, float h) {
+    const float bar = 0.07f;
+    const float yb = yc - 0.5f * h, yt = yc + 0.5f * h;
+    const float xb = xc - 0.5f * w, xt = xc + 0.5f * w;
+    addFacadeBoxZ(wood, faceZ, dir, 0.07f, 0.02f, xb, xb + bar, yb, yt);
+    addFacadeBoxZ(wood, faceZ, dir, 0.07f, 0.02f, xt - bar, xt, yb, yt);
+    addFacadeBoxZ(wood, faceZ, dir, 0.07f, 0.02f, xb + bar, xt - bar, yt - bar, yt);
+    addFacadeBoxZ(wood, faceZ, dir, 0.07f, 0.02f, xb + bar, xt - bar, yb, yb + bar);
+    addFacadeBoxZ(wood, faceZ, dir, 0.04f, 0.02f, xc - 0.022f, xc + 0.022f, yb + bar, yt - bar);
+    addFacadeBoxZ(wood, faceZ, dir, 0.04f, 0.02f, xb + bar, xt - bar, yc - 0.022f, yc + 0.022f);
+    addFacadeBoxZ(wood, faceZ, dir, 0.14f, 0.02f, xb - 0.09f, xt + 0.09f, yb - 0.08f, yb);
+}
+
+// 木门：门框（两根门柱 + 门楣）+ 门扇 + 腰线
+void addDoorX(Mesh &wood, float faceX, float dir, float zc, float w, float h) {
+    const float jamb = 0.11f;
+    const float zb = zc - 0.5f * w, zt = zc + 0.5f * w;
+    addFacadeBoxX(wood, faceX, dir, 0.10f, 0.02f, 0.0f, h + 0.14f, zb - jamb, zb);
+    addFacadeBoxX(wood, faceX, dir, 0.10f, 0.02f, 0.0f, h + 0.14f, zt, zt + jamb);
+    addFacadeBoxX(wood, faceX, dir, 0.14f, 0.02f, h, h + 0.16f, zb - jamb, zt + jamb);
+    addFacadeBoxX(wood, faceX, dir, 0.05f, 0.0f, 0.02f, h, zb, zt);
+    addFacadeBoxX(wood, faceX, dir, 0.07f, 0.0f, 0.52f * h, 0.52f * h + 0.08f, zb, zt);
+}
+
+void addDoorZ(Mesh &wood, float faceZ, float dir, float xc, float w, float h) {
+    const float jamb = 0.11f;
+    const float xb = xc - 0.5f * w, xt = xc + 0.5f * w;
+    addFacadeBoxZ(wood, faceZ, dir, 0.10f, 0.02f, xb - jamb, xb, 0.0f, h + 0.14f);
+    addFacadeBoxZ(wood, faceZ, dir, 0.10f, 0.02f, xt, xt + jamb, 0.0f, h + 0.14f);
+    addFacadeBoxZ(wood, faceZ, dir, 0.14f, 0.02f, xb - jamb, xt + jamb, h, h + 0.16f);
+    addFacadeBoxZ(wood, faceZ, dir, 0.05f, 0.0f, xb, xt, 0.02f, h);
+    addFacadeBoxZ(wood, faceZ, dir, 0.07f, 0.0f, xb, xt, 0.52f * h, 0.52f * h + 0.08f);
+}
+
+void addPostX(Mesh &wood, float faceX, float dir, float zc, float y0, float y1) {
+    addFacadeBoxX(wood, faceX, dir, 0.09f, 0.02f, y0, y1, zc - 0.08f, zc + 0.08f);
+}
+
+void addBeamX(Mesh &wood, float faceX, float dir, float z0, float z1, float y0, float y1) {
+    addFacadeBoxX(wood, faceX, dir, 0.08f, 0.02f, y0, y1, z0, z1);
+}
+
+void addPostZ(Mesh &wood, float faceZ, float dir, float xc, float y0, float y1) {
+    addFacadeBoxZ(wood, faceZ, dir, 0.09f, 0.02f, xc - 0.08f, xc + 0.08f, y0, y1);
+}
+
+void addBeamZ(Mesh &wood, float faceZ, float dir, float x0, float x1, float y0, float y1) {
+    addFacadeBoxZ(wood, faceZ, dir, 0.08f, 0.02f, x0, x1, y0, y1);
+}
+
+// 红色遮阳雨棚（斜板 + 前沿垂边）
+void addAwningX(Mesh &acc, float faceX, float dir, float zc, float w) {
+    const float z0 = zc - 0.5f * w - 0.22f, z1 = zc + 0.5f * w + 0.22f;
+    const float xa = faceX + dir * 0.52f;
+    addBoxSpan(acc, std::min(faceX, xa), std::max(faceX, xa), 2.52f, 2.60f, z0, z1);
+    const float xb = faceX + dir * 0.44f;
+    addBoxSpan(acc, std::min(xb, xa), std::max(xb, xa), 2.36f, 2.60f, z0, z1);
+}
+
+void addAwningZ(Mesh &acc, float faceZ, float dir, float xc, float w) {
+    const float x0 = xc - 0.5f * w - 0.22f, x1 = xc + 0.5f * w + 0.22f;
+    const float za = faceZ + dir * 0.52f;
+    addBoxSpan(acc, x0, x1, 2.62f, 2.70f, std::min(faceZ, za), std::max(faceZ, za));
+    const float zb = faceZ + dir * 0.44f;
+    addBoxSpan(acc, x0, x1, 2.46f, 2.70f, std::min(zb, za), std::max(zb, za));
+}
+
+// 红灯笼：细吊杆 + 球体
+void addLantern(Mesh &acc, float x, float y, float z, float topY) {
+    addCylinder(acc, V3{x, y + 0.10f, z}, V3{x, topY, z}, 0.012f, 6);
+    addSphere(acc, V3{x, y, z}, 0.14f, 8, 4);
+}
+
+// #10 西侧店铺墙体（立面 x=-2.0）：北段、#9 上方的二层、南段
+Mesh makeWestShops() {
+    Mesh m;
+    m.object = 10;
+    m.name = "west-shops";
+    m.material = makeMaterial(RGB{0.80f, 0.69f, 0.50f}, RGB{0.10f, 0.10f, 0.09f}, 10.0f);
+    addBoxSpan(m, -5.0f, -2.0f, 0.0f, 4.9f, -5.6f, -2.5f);   // 北段两间
+    addBoxSpan(m, -5.0f, -2.0f, 3.0f, 4.7f, -2.5f, 1.5f);     // #9 墙上方二层
+    addBoxSpan(m, -5.0f, -2.0f, 0.0f, 4.4f, 1.5f, 8.3f);      // 南段两间
+    return m;
+}
+
+// #11 东侧店铺墙体（立面 x=5.2，朝 -X）
+Mesh makeEastShops() {
+    Mesh m;
+    m.object = 11;
+    m.name = "east-shops";
+    m.material = makeMaterial(RGB{0.60f, 0.58f, 0.54f}, RGB{0.10f, 0.10f, 0.10f}, 10.0f);
+    addBoxSpan(m, 5.2f, 8.0f, 0.0f, 4.2f, -5.6f, -1.6f);
+    addBoxSpan(m, 5.2f, 8.0f, 0.0f, 5.1f, -1.6f, 2.2f);
+    addBoxSpan(m, 5.2f, 8.0f, 0.0f, 4.5f, 2.2f, 8.3f);
+    return m;
+}
+
+// #12 北端挡头茶楼（立面 z=-5.6，朝 +Z），封住巷子北口
+Mesh makeNorthHouse() {
+    Mesh m;
+    m.object = 12;
+    m.name = "north-house";
+    m.material = makeMaterial(RGB{0.62f, 0.48f, 0.35f}, RGB{0.10f, 0.09f, 0.08f}, 10.0f);
+    addBoxSpan(m, -2.0f, 5.2f, 0.0f, 5.0f, -8.0f, -5.6f);
+    return m;
+}
+
+// #13 各栋坡屋顶（深灰瓦面，带出檐与檐底）
+Mesh makeAlleyRoofs() {
+    Mesh m;
+    m.object = 13;
+    m.name = "alley-roofs";
+    m.material = makeMaterial(RGB{0.17f, 0.18f, 0.21f}, RGB{0.10f, 0.10f, 0.11f}, 24.0f);
+    addRoofZ(m, -5.12f, -1.72f, -3.42f, 4.9f, 6.05f, -5.72f, -2.42f);   // 西·北段
+    addRoofZ(m, -5.12f, -1.72f, -3.42f, 4.7f, 5.80f, -2.58f, 1.58f);    // 西·#9 上方
+    addRoofZ(m, -5.12f, -1.72f, -3.42f, 4.4f, 5.55f, 1.42f, 8.38f);     // 西·南段
+    addRoofZ(m, 4.92f, 8.12f, 6.52f, 4.2f, 5.35f, -5.72f, -1.52f);      // 东·北段
+    addRoofZ(m, 4.92f, 8.12f, 6.52f, 5.1f, 6.25f, -1.68f, 2.28f);       // 东·中段
+    addRoofZ(m, 4.92f, 8.12f, 6.52f, 4.5f, 5.65f, 2.12f, 8.38f);        // 东·南段
+    addRoofX(m, -2.25f, 5.45f, -8.12f, -5.32f, -6.72f, 5.0f, 6.2f);     // 北端茶楼
+    return m;
+}
+
+// #14 木构件：各立面木门、木格窗、腰梁与角柱
+Mesh makeShopWood() {
+    Mesh m;
+    m.object = 14;
+    m.name = "shop-wood";
+    m.material = makeMaterial(RGB{0.23f, 0.13f, 0.07f}, RGB{0.12f, 0.10f, 0.08f}, 18.0f);
+    const float kW = -2.0f;      // 西侧立面 x
+    const float kE = 5.2f;       // 东侧立面 x
+    const float kZ = -5.6f;      // 北端立面 z
+
+    // --- 西侧：北段（z -5.6..-2.5，高 4.9）---
+    addDoorX(m, kW, +1.0f, -4.35f, 0.95f, 2.05f);
+    addWindowX(m, kW, +1.0f, -3.25f, 1.00f, 1.65f, 1.05f);
+    addWindowX(m, kW, +1.0f, -4.55f, 0.90f, 3.75f, 0.95f);
+    addWindowX(m, kW, +1.0f, -3.35f, 0.90f, 3.75f, 0.95f);
+    addBeamX(m, kW, +1.0f, -5.6f, -2.5f, 2.96f, 3.10f);
+    addBeamX(m, kW, +1.0f, -5.6f, -2.5f, 4.70f, 4.86f);
+
+    // --- 西侧：#9 反光墙上方二层（z -2.5..1.5，y 3.0..4.7）---
+    addWindowX(m, kW, +1.0f, -1.55f, 0.90f, 3.82f, 0.90f);
+    addWindowX(m, kW, +1.0f, 0.55f, 0.90f, 3.82f, 0.90f);
+    addBeamX(m, kW, +1.0f, -2.5f, 1.5f, 2.94f, 3.12f);      // 压住 #9 墙顶与二层交界
+    addBeamX(m, kW, +1.0f, -2.5f, 1.5f, 4.52f, 4.66f);
+
+    // --- 西侧：南段（z 1.5..8.3，高 4.4）---
+    addDoorX(m, kW, +1.0f, 2.95f, 0.95f, 2.05f);
+    addWindowX(m, kW, +1.0f, 4.15f, 1.10f, 1.70f, 1.05f);
+    addWindowX(m, kW, +1.0f, 5.35f, 1.00f, 1.70f, 1.05f);
+    addDoorX(m, kW, +1.0f, 7.35f, 0.95f, 2.05f);
+    addWindowX(m, kW, +1.0f, 2.70f, 0.90f, 3.58f, 0.92f);
+    addWindowX(m, kW, +1.0f, 4.05f, 0.90f, 3.58f, 0.92f);
+    addWindowX(m, kW, +1.0f, 5.70f, 0.90f, 3.58f, 0.92f);
+    addWindowX(m, kW, +1.0f, 7.25f, 0.90f, 3.58f, 0.92f);
+    addBeamX(m, kW, +1.0f, 1.5f, 8.3f, 2.96f, 3.10f);
+    addBeamX(m, kW, +1.0f, 1.5f, 8.3f, 4.20f, 4.34f);
+    // 西侧木柱（分间角柱；#9 两侧立柱从地面起，把墙框进同一栋楼）
+    addPostX(m, kW, +1.0f, -5.52f, 0.0f, 4.9f);
+    addPostX(m, kW, +1.0f, -2.50f, 0.0f, 4.9f);
+    addPostX(m, kW, +1.0f, 1.50f, 0.0f, 4.4f);
+    addPostX(m, kW, +1.0f, 8.22f, 0.0f, 4.4f);
+
+    // --- 东侧：北段（z -5.6..-1.6，高 4.2）---
+    addDoorX(m, kE, -1.0f, -4.55f, 0.95f, 2.05f);
+    addWindowX(m, kE, -1.0f, -3.35f, 1.00f, 1.65f, 1.00f);
+    addWindowX(m, kE, -1.0f, -2.30f, 0.90f, 1.65f, 1.00f);
+    addWindowX(m, kE, -1.0f, -4.75f, 0.90f, 3.40f, 0.92f);
+    addWindowX(m, kE, -1.0f, -3.50f, 0.90f, 3.40f, 0.92f);
+    addWindowX(m, kE, -1.0f, -2.30f, 0.90f, 3.40f, 0.92f);
+    addBeamX(m, kE, -1.0f, -5.6f, -1.6f, 2.96f, 3.10f);
+    addBeamX(m, kE, -1.0f, -5.6f, -1.6f, 4.02f, 4.16f);
+
+    // --- 东侧：中段（z -1.6..2.2，高 5.1）---
+    addDoorX(m, kE, -1.0f, 0.35f, 1.30f, 2.15f);
+    addWindowX(m, kE, -1.0f, -0.95f, 0.95f, 1.68f, 1.02f);
+    addWindowX(m, kE, -1.0f, 1.55f, 0.95f, 1.68f, 1.02f);
+    addWindowX(m, kE, -1.0f, -0.90f, 0.90f, 3.85f, 0.95f);
+    addWindowX(m, kE, -1.0f, 0.35f, 0.90f, 3.85f, 0.95f);
+    addWindowX(m, kE, -1.0f, 1.50f, 0.90f, 3.85f, 0.95f);
+    addBeamX(m, kE, -1.0f, -1.6f, 2.2f, 2.96f, 3.10f);
+    addBeamX(m, kE, -1.0f, -1.6f, 2.2f, 4.92f, 5.06f);
+
+    // --- 东侧：南段（z 2.2..8.3，高 4.5）---
+    addDoorX(m, kE, -1.0f, 3.15f, 0.95f, 2.05f);
+    addWindowX(m, kE, -1.0f, 4.65f, 1.05f, 1.70f, 1.05f);
+    addWindowX(m, kE, -1.0f, 6.55f, 1.05f, 1.70f, 1.05f);
+    addWindowX(m, kE, -1.0f, 2.90f, 0.90f, 3.68f, 0.92f);
+    addWindowX(m, kE, -1.0f, 4.55f, 0.90f, 3.68f, 0.92f);
+    addWindowX(m, kE, -1.0f, 6.75f, 0.90f, 3.68f, 0.92f);
+    addBeamX(m, kE, -1.0f, 2.2f, 8.3f, 2.96f, 3.10f);
+    addBeamX(m, kE, -1.0f, 2.2f, 8.3f, 4.30f, 4.44f);
+    // 东侧木柱
+    addPostX(m, kE, -1.0f, -5.52f, 0.0f, 4.2f);
+    addPostX(m, kE, -1.0f, -1.60f, 0.0f, 5.1f);
+    addPostX(m, kE, -1.0f, 2.20f, 0.0f, 5.1f);
+    addPostX(m, kE, -1.0f, 8.22f, 0.0f, 4.5f);
+
+    // --- 北端茶楼（立面 z=-5.6，x -2..5.2，高 5.0）---
+    addDoorZ(m, kZ, +1.0f, 1.60f, 1.50f, 2.20f);
+    addWindowZ(m, kZ, +1.0f, -0.55f, 1.10f, 1.72f, 1.05f);
+    addWindowZ(m, kZ, +1.0f, 3.15f, 1.10f, 1.72f, 1.05f);
+    addWindowZ(m, kZ, +1.0f, 4.35f, 1.00f, 1.72f, 1.05f);
+    addWindowZ(m, kZ, +1.0f, -0.85f, 0.95f, 3.85f, 0.95f);
+    addWindowZ(m, kZ, +1.0f, 0.75f, 0.95f, 3.85f, 0.95f);
+    addWindowZ(m, kZ, +1.0f, 2.45f, 0.95f, 3.85f, 0.95f);
+    addWindowZ(m, kZ, +1.0f, 4.10f, 0.95f, 3.85f, 0.95f);
+    addBeamZ(m, kZ, +1.0f, -2.0f, 5.2f, 2.96f, 3.10f);
+    addBeamZ(m, kZ, +1.0f, -2.0f, 5.2f, 4.82f, 4.96f);
+    addPostZ(m, kZ, +1.0f, -1.90f, 0.0f, 5.0f);
+    addPostZ(m, kZ, +1.0f, 5.10f, 0.0f, 5.0f);
+    return m;
+}
+
+// #15 街面点缀：各店门口的红色遮阳雨棚与红灯笼
+Mesh makeStreetAccents() {
+    Mesh m;
+    m.object = 15;
+    m.name = "street-accents";
+    m.material = makeMaterial(RGB{0.74f, 0.15f, 0.10f}, RGB{0.30f, 0.20f, 0.15f}, 28.0f);
+    addAwningX(m, -2.0f, +1.0f, -4.35f, 0.95f);     // 西·北段店门
+    addAwningX(m, -2.0f, +1.0f, 2.95f, 0.95f);      // 西·南段两扇门
+    addAwningX(m, -2.0f, +1.0f, 7.35f, 0.95f);
+    addAwningX(m, 5.2f, -1.0f, -4.55f, 0.95f);      // 东·北段
+    addAwningX(m, 5.2f, -1.0f, 0.35f, 1.30f);       // 东·中段双开门
+    addAwningX(m, 5.2f, -1.0f, 3.15f, 0.95f);       // 东·南段
+    addAwningZ(m, -5.6f, +1.0f, 1.60f, 1.50f);      // 北端茶楼大门
+
+    // 灯笼挂在腰梁下（y=2.66），吊杆顶到腰梁（y=2.96）
+    addLantern(m, -1.62f, 2.66f, -4.92f, 2.96f);
+    addLantern(m, -1.62f, 2.66f, -3.78f, 2.96f);
+    addLantern(m, -1.62f, 2.66f, 2.52f, 2.96f);
+    addLantern(m, -1.62f, 2.66f, 3.38f, 2.96f);
+    addLantern(m, -1.62f, 2.66f, 6.92f, 2.96f);
+    addLantern(m, -1.62f, 2.66f, 7.78f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, -5.08f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, -4.02f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, -0.22f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, 0.92f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, 2.72f, 2.96f);
+    addLantern(m, 4.82f, 2.66f, 3.58f, 2.96f);
+    addLantern(m, 0.42f, 2.72f, -5.30f, 2.96f);
+    addLantern(m, 2.78f, 2.72f, -5.30f, 2.96f);
     return m;
 }
 
@@ -745,29 +1133,37 @@ Scene buildScene(const State &state, int subdivisions) {
     scene.textures.push_back(stripe);
 
     // #1～#3 三件展品（OBJ，本地原点在脚底中心，按展位平移；面朝南 +Z 迎接来客）
+    // 展位在巷子净宽 x∈[-2.0, 5.2] 之内、雨棚下方，避开墙脚与漫游路线
     Mesh nailong = loadObj((assets / "models" / "nailong.obj").string(), 1);
-    translateMesh(nailong, V3{-3.0f, 0.0f, -3.4f});
+    translateMesh(nailong, V3{-0.95f, 0.0f, -3.65f});
     scene.meshes.push_back(nailong);
 
     Mesh naidan = loadObj((assets / "models" / "naidan.obj").string(), 2);
     appendUmbrella(naidan);   // 奶蛋手持一把黑色雨伞（共用奶蛋材质，UV 指向贴图黑色瞳孔像素）
-    translateMesh(naidan, V3{0.0f, 0.0f, -4.1f});
+    translateMesh(naidan, V3{0.95f, 0.0f, -4.15f});
     scene.meshes.push_back(naidan);
 
     Mesh naiwa = loadObj((assets / "models" / "naiwa.obj").string(), 3);
-    translateMesh(naiwa, V3{3.0f, 0.0f, -3.4f});
+    translateMesh(naiwa, V3{3.35f, 0.0f, -3.55f});
     scene.meshes.push_back(naiwa);
 
     // #4 双三次 Bézier 波浪雨棚（覆盖三座展台，法线朝下）
     scene.meshes.push_back(canopy(subdivisions));
 
     // #5～#9 按快照放置的常设场景
-    scene.meshes.push_back(makePlaza(brick));             // #5 砖纹广场，接影面
+    scene.meshes.push_back(makePlaza(brick));             // #5 砖纹铺地，接影面（巷子地面铺到两侧墙脚）
     scene.meshes.push_back(makeBaffle(state.baffle));     // #6 挡板中心 B / B′
     scene.meshes.push_back(makeLamp(state.light));        // #7 路灯，灯位 L
     scene.meshes.push_back(makeSign(stripe));             // #8 条纹招牌，A-D 上沿
-    scene.meshes.push_back(makeWall(state.wallAlbedo));   // #9 西侧反光墙 R
+    scene.meshes.push_back(makeWall(state.wallAlbedo));   // #9 西侧建筑一层里的反光墙 R
 
+    // #10～#15 街头巷子建筑群：两侧连续店铺、北端茶楼、坡屋顶、木构件与街面点缀
+    scene.meshes.push_back(makeWestShops());   // #10 西侧店铺墙体
+    scene.meshes.push_back(makeEastShops());   // #11 东侧店铺墙体
+    scene.meshes.push_back(makeNorthHouse());  // #12 北端茶楼
+    scene.meshes.push_back(makeAlleyRoofs());  // #13 坡屋顶与檐口
+    scene.meshes.push_back(makeShopWood());    // #14 木门 / 木窗 / 梁柱
+    scene.meshes.push_back(makeStreetAccents()); // #15 雨棚与红灯笼
     return scene;
 }
 
