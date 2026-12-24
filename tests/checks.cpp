@@ -901,25 +901,82 @@ void checkTraceNearest() {
 }
 
 void checkTraceFrame() {
-    State stOff = preset(3, false);
-    stOff.bounce = false;
-    State stOn = preset(3, false);
-    stOn.bounce = true;
-    Scene sc = buildScene(stOn, 8);
+    const Scene scRed = buildScene(preset(3, false), 8);   // 红墙
+    const Scene scBlue = buildScene(preset(3, true), 8);   // 蓝墙
+    const State redOn = preset(3, false);                 // 实验三默认 bounce=true
+    const State blueOn = preset(3, true);
+    State redOff = preset(3, false);
+    redOff.bounce = false;
+    State blueOff = preset(3, true);
+    blueOff.bounce = false;
 
-    const std::optional<Hit> hitP = nearest(sc, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
+    const std::optional<Hit> hitP = nearest(scRed, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
     CHECK(hitP.has_value());
     if (hitP.has_value()) {
-        const RGB bounceRgb = oneBounce(sc, stOn, *hitP);
+        const RGB bounceRgb = oneBounce(scRed, redOn, *hitP);
         CHECK(std::isfinite(bounceRgb.r) && std::isfinite(bounceRgb.g) && std::isfinite(bounceRgb.b));
     }
 
-    const Image imgOff = trace(sc, stOff);
-    const Image imgOn = trace(sc, stOn);
-    CHECK(imgOff.width == 320 && imgOff.height == 240);
-    CHECK(imgOff.pixels.size() == 320u * 240u);
-    CHECK(imgOn.width == 320 && imgOn.height == 240);
-    CHECK(imgOn.pixels.size() == 320u * 240u);
+    // 实验三核心预测（direct 合入后 trace 不再全黑）：中心像素对应 P=(0,0,0)。
+    // 直射与墙色无关（关回弹时红/蓝墙下 P 相同）；开回弹后红墙 P 红多于蓝、蓝墙反之。
+    const Image imgRedOff = trace(scRed, redOff);
+    const Image imgBlueOff = trace(scBlue, blueOff);
+    const Image imgRedOn = trace(scRed, redOn);
+    const Image imgBlueOn = trace(scBlue, blueOn);
+    for (const Image *img : {&imgRedOff, &imgBlueOff, &imgRedOn, &imgBlueOn}) {
+        CHECK(img->width == 320 && img->height == 240);
+        CHECK(img->pixels.size() == 320u * 240u);
+    }
+    const std::size_t mid = 120u * 320u + 160u;
+    if (imgRedOff.pixels.size() == 320u * 240u && imgBlueOff.pixels.size() == 320u * 240u &&
+        imgRedOn.pixels.size() == 320u * 240u && imgBlueOn.pixels.size() == 320u * 240u) {
+        const RGB r0 = imgRedOff.pixels[mid];
+        const RGB b0 = imgBlueOff.pixels[mid];
+        CHECK(nearRGB(r0, b0, 1e-4f));                       // 直射不随墙色变化
+        CHECK(r0.r > 0.3f && r0.g > 0.3f && r0.b > 0.3f);    // 直射非零（灯照得到 P）
+        const RGB r1 = imgRedOn.pixels[mid];
+        const RGB b1 = imgBlueOn.pixels[mid];
+        CHECK(r1.r > r1.b);                                  // 红墙：间接光红 > 蓝
+        CHECK(b1.b > b1.r);                                  // 蓝墙：间接光蓝 > 红
+        CHECK(r1.r > r0.r && b1.b > b0.b);                   // 回弹只增不减：红墙加红、蓝墙加蓝
+        CHECK(b1.r < r1.r && r1.b < b1.b);                   // 红墙比蓝墙的红通道更高、蓝更低
+    }
+}
+
+// ---------------------------------------------------------------- light 自测
+// 复核任颖 feat/light（shadowMap + direct）：实验二深度图中心由 2.46 变为 4.99，
+// inShadow 由 true 翻 false；direct 在 P 处 0.92（未遮挡）/ 0.12（被遮挡，只剩环境光）。
+void checkLight() {
+    Scene scBefore = buildScene(preset(2, false), 8);
+    Scene scAfter = buildScene(preset(2, true), 8);
+
+    const DepthMap mapBefore = shadowMap(scBefore, preset(2, false));
+    const DepthMap mapAfter = shadowMap(scAfter, preset(2, true));
+    CHECK(mapBefore.width == 320 && mapBefore.height == 240);
+    CHECK(mapAfter.width == 320 && mapAfter.height == 240);
+    CHECK(mapBefore.depth.size() == 320u * 240u);
+    CHECK(mapAfter.depth.size() == 320u * 240u);
+    if (mapBefore.depth.size() == 320u * 240u && mapAfter.depth.size() == 320u * 240u) {
+        const std::size_t center = (240u / 2u) * 320u + (320u / 2u);
+        const float before = mapBefore.depth[center];
+        const float after = mapAfter.depth[center];
+        // 中心像素对应灯视轴 L→P：改前读到挡板前表面（≈2.45），改后读到地砖上的 P（≈5.00）
+        CHECK(std::isfinite(before) && before > 2.43f && before < 2.47f);
+        CHECK(std::isfinite(after) && after > 4.97f && after < 5.03f);
+        // 接收点 P 的灯空间深度恰为 5；render 接入时显式用 bias=0.02
+        CHECK(inShadow(5.0f, before, 0.02f));
+        CHECK(!inShadow(5.0f, after, 0.02f));
+    }
+
+    // direct：P=(0,0,0)、N=(0,1,0)、albedo=1 → 环境 0.12 + 0.8·(25/25) = 0.92
+    const State st = preset(2, true);
+    const RGB lit = direct(V3{0.0f, 0.0f, 0.0f}, V3{0.0f, 1.0f, 0.0f}, RGB{1.0f, 1.0f, 1.0f}, st, false);
+    CHECK(nearf(lit.r, 0.92f, 1e-3f) && nearf(lit.g, 0.92f, 1e-3f) && nearf(lit.b, 0.92f, 1e-3f));
+    const RGB blocked = direct(V3{0.0f, 0.0f, 0.0f}, V3{0.0f, 1.0f, 0.0f}, RGB{1.0f, 1.0f, 1.0f}, st, true);
+    CHECK(nearf(blocked.r, 0.12f, 1e-3f) && nearf(blocked.g, 0.12f, 1e-3f) && nearf(blocked.b, 0.12f, 1e-3f));
+    // 彩色 albedo 按通道比例缩放：0.12a + a·0.8
+    const RGB colored = direct(V3{0.0f, 0.0f, 0.0f}, V3{0.0f, 1.0f, 0.0f}, RGB{0.8f, 0.1f, 0.1f}, st, false);
+    CHECK(nearf(colored.r, 0.8f * 0.92f, 1e-3f) && nearf(colored.g, 0.1f * 0.92f, 1e-3f));
 }
 
 Vertex rasterTestVertex(float ndcX, float ndcY, float depth, const V2 &uv) {
@@ -1008,6 +1065,7 @@ int main() {
     checkPipeline();
     checkTraceNearest();
     checkTraceFrame();
+    checkLight();
 
     if (g_failures == 0) {
         std::printf("checks: all passed\n");
