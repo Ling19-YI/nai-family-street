@@ -3,12 +3,13 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：scene / tour / pipeline / trace / light（除 render）已完成（共 18 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+**当前状态：除 `render` 外全部完成（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
 tour 3 个（`follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
-trace 3 个（`nearest` / `oneBounce` / `trace`）与 light 2 个（`shadowMap` / `direct`）已实现并合并；
+trace 3 个（`nearest` / `oneBounce` / `trace`）、raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）
+与 light 2 个（`shadowMap` / `direct`）已实现并合并；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。剩 raster 2（`sampleTexture` / `rasterize`）与 light 的 `render` 共 3 个函数
-（`render()` 仍是占位，窗口里暂时只有小地图；`trace()` 已能出非黑图，实验三预测已由 checks 断言）。
+`main.cpp` 已接入 30fps 漫游推进与按键转发。只剩 light 的 `render`（串联光源遍 + 相机遍 + 着色 + 灯深度图预览），
+它合入后窗口就会显示三维画面。
 
 ## 目录结构
 
@@ -79,13 +80,12 @@ ctest --test-dir build -C Debug --output-on-failure
 |---|---|---|---|---|
 | scene | `src/scene/scene.cpp` | 胡智杰 | `loadObj`（已有） `canopy`（已有） `buildScene`（已有） | 3 已有 / 0 待写 |
 | pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform`（已有） `clipCull`（已有） `cutNear`（已有） | 3 已有 / 0 待写 |
-| raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture` `rasterize` | 1 已有 / 2 待写 |
+| raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture`（已有） `rasterize`（已有） | 3 已有 / 0 待写 |
 | tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow`（已有） `drawMap`（已有） `handleKey`（已有） | 4 已有 / 0 待写 |
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap`（已有） `direct`（已有） `render` | 3 已有 / 1 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest`（已有） `oneBounce`（已有） `trace`（已有） `logRow`（已有） | 4 已有 / 0 待写 |
 
-合计 21 个函数：已有 18 个（scene 3 + pipeline 3 + tour 4 + trace 4 + light 3 + `recoverUV`），
-待写 3 个（raster 2、light 的 `render`）。
+合计 21 个函数：已有 20 个（仅 light 的 `render` 待写）。
 每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
