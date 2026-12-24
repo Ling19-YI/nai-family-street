@@ -1,6 +1,7 @@
 // 奶家人街区 —— 预设、场景与计算算例（已有实现 + scene 模块自测）
 // 覆盖：preset 三个实验快照与独立复位、recoverUV、inShadow、logRow；
-//       scene：canopy 细分计数、OBJ 读取与材质、buildScene 装配 #1～#9 / 纹理 / 快照放置。
+//       scene：canopy 细分计数、OBJ 读取与材质、buildScene 装配 #1～#9 / 纹理 / 快照放置；
+//       pipeline：transform 投影、cutNear 交点属性、clipCull 实验一 A–D 近平面裁剪。
 #include "street.hpp"
 
 #include <algorithm>
@@ -539,6 +540,193 @@ void checkBuildScene() {
     CHECK(c16 && c16->faces.size() == 512);
 }
 
+// ------------------------------------------------------------- pipeline 自测
+
+// 把一个网格的全部三角形经 transform 送入裁剪空间（测试用最小装配）。
+std::vector<Tri> transformMesh(const Mesh &mesh, const Camera &camera) {
+    std::vector<Tri> tris;
+    tris.reserve(mesh.faces.size());
+    for (const auto &f : mesh.faces) {
+        Tri t;
+        t.object = mesh.object;
+        for (int k = 0; k < 3; ++k) {
+            const Corner &c = f[k];
+            Vertex v;
+            v.position = mesh.positions[static_cast<std::size_t>(c.position)];
+            if (c.uv >= 0) {
+                v.uv = mesh.uvs[static_cast<std::size_t>(c.uv)];
+            }
+            if (c.normal >= 0) {
+                v.normal = mesh.normals[static_cast<std::size_t>(c.normal)];
+            }
+            v.color = RGB{1.0f, 1.0f, 1.0f};
+            t.v[k] = transform(v, camera);
+        }
+        tris.push_back(t);
+    }
+    return tris;
+}
+
+void checkPipeline() {
+    const float kPi = 3.14159265358979323846f;
+    const float tan30 = std::tan(30.0f * kPi / 180.0f);
+    const float aspect = 4.0f / 3.0f;
+
+    // --- transform：C0=(0,1.5,8) 看向 -Z，A=(-0.38,1.5,6.6) 正向深度 1.4 ---
+    State before = preset(1, false);
+    State after = preset(1, true);
+    const V3 A{-0.38f, 1.5f, 6.6f};
+    const V3 D{-0.38f, 1.5f, 5.4f};
+
+    Vertex va;
+    va.position = A;
+    va.normal = V3{1.0f, 0.0f, 0.0f};
+    va.uv = V2{0.0f, 0.0f};
+    va.color = RGB{0.25f, 0.5f, 0.75f};
+    const Vertex ta = transform(va, before.camera);
+    CHECK(nearf(ta.clip.w, 1.4f, 1e-4f));                    // 8 - 6.6
+    CHECK(nearV3(ta.position, A));                           // 世界属性保持不变
+    CHECK(nearV2(ta.uv, V2{0.0f, 0.0f}));
+    CHECK(nearRGB(ta.color, RGB{0.25f, 0.5f, 0.75f}));
+    CHECK(nearV3(ta.normal, V3{1.0f, 0.0f, 0.0f}));
+    // NDC：x = (X / depth) / (tan30 * aspect)，y = (Y - 1.5) / (depth * tan30)
+    CHECK(nearf(ta.clip.x / ta.clip.w, -0.38f / (1.4f * tan30 * aspect), 1e-4f));
+    CHECK(nearf(ta.clip.y / ta.clip.w, 0.0f, 1e-5f));
+    // C1=(0,1.5,7)：A 深度 0.4（近平面之前），D 深度 1.6
+    const Vertex ta1 = transform(va, after.camera);
+    CHECK(nearf(ta1.clip.w, 0.4f, 1e-4f));
+    CHECK(nearf(ta1.clip.x / ta1.clip.w, -0.38f / (0.4f * tan30 * aspect), 1e-4f));
+    Vertex vd;
+    vd.position = D;
+    vd.uv = V2{1.0f, 0.0f};
+    vd.normal = V3{1.0f, 0.0f, 0.0f};                       // 招牌正面法线朝 +X
+    const Vertex td1 = transform(vd, after.camera);
+    CHECK(nearf(td1.clip.w, 1.6f, 1e-4f));
+
+    // 近 / 远平面映射到 NDC z = -1 / +1；东 / 上方向为正
+    Vertex nearV;
+    nearV.position = V3{0.0f, 1.5f, 7.0f};                   // C0 前方 1 m
+    const Vertex tnear = transform(nearV, before.camera);
+    CHECK(nearf(tnear.clip.w, 1.0f, 1e-4f));
+    CHECK(nearf(tnear.clip.z / tnear.clip.w, -1.0f, 1e-4f));
+    Vertex farV;
+    farV.position = V3{0.0f, 1.5f, -32.0f};                  // C0 前方 40 m
+    const Vertex tfar = transform(farV, before.camera);
+    CHECK(nearf(tfar.clip.w, 40.0f, 1e-4f));
+    CHECK(nearf(tfar.clip.z / tfar.clip.w, 1.0f, 1e-4f));
+    Vertex eastV;
+    eastV.position = V3{1.0f, 2.5f, 7.0f};                   // C0 前方 1 m，东 1 m、上 1 m
+    const Vertex te = transform(eastV, before.camera);
+    CHECK(nearf(te.clip.x / te.clip.w, 1.0f / (tan30 * aspect), 1e-4f));
+    CHECK(nearf(te.clip.y / te.clip.w, 1.0f / tan30, 1e-4f));
+
+    // --- cutNear：A→D 的 t=0.5 交点 I=(-0.38,1.5,6.0)，UV=(0.5,0) ---
+    va.color = RGB{1.0f, 0.0f, 0.0f};
+    vd.color = RGB{0.0f, 0.0f, 1.0f};
+    const Vertex taA = transform(va, after.camera);
+    const Vertex tdD = transform(vd, after.camera);
+    const Vertex vi = cutNear(taA, tdD, 0.5f);
+    CHECK(nearV3(vi.position, V3{-0.38f, 1.5f, 6.0f}, 1e-4f));
+    CHECK(nearV2(vi.uv, V2{0.5f, 0.0f}, 1e-4f));
+    CHECK(nearf(vi.clip.w, 1.0f, 1e-4f));                    // (0.4 + 1.6) / 2
+    CHECK(nearf(vi.clip.z, 0.5f * (taA.clip.z + tdD.clip.z), 1e-4f));
+    CHECK(nearV3(vi.normal, V3{1.0f, 0.0f, 0.0f}, 1e-5f));
+    CHECK(nearf(vi.color.r, 0.5f, 1e-5f) && nearf(vi.color.b, 0.5f, 1e-5f));
+    // 两端法线不同：插值后归一化，颜色 / UV 仍按 t 线性插值
+    Vertex nA = va;
+    Vertex nB = vd;
+    nA.normal = V3{0.0f, 1.0f, 0.0f};
+    nB.normal = V3{1.0f, 0.0f, 0.0f};
+    const Vertex vMid = cutNear(transform(nA, after.camera), transform(nB, after.camera), 0.5f);
+    CHECK(nearf(vMid.normal.x, vMid.normal.y, 1e-5f));
+    CHECK(nearf(vMid.normal.z, 0.0f, 1e-5f));
+    CHECK(nearf(vMid.normal.x * vMid.normal.x + vMid.normal.y * vMid.normal.y, 1.0f, 1e-5f));
+
+    // --- clipCull 背面剔除：NDC 逆时针为正面 ---
+    auto clipTri = [](V2 p0, V2 p1, V2 p2) {
+        Tri t;
+        const V2 p[3] = {p0, p1, p2};
+        for (int k = 0; k < 3; ++k) {
+            t.v[k].clip = V4{p[k].x, p[k].y, 0.0f, 1.0f};
+        }
+        return t;
+    };
+    const Tri ccw = clipTri(V2{-0.5f, -0.5f}, V2{0.5f, -0.5f}, V2{0.0f, 0.5f});
+    const Tri cw = clipTri(V2{-0.5f, -0.5f}, V2{0.0f, 0.5f}, V2{0.5f, -0.5f});
+    CHECK(clipCull({ccw}).size() == 1);
+    CHECK(clipCull({cw}).empty());
+
+    // --- 实验一 #8 招牌上沿 A–D：C0 完整保留；C1 裁掉 A，只留 I–D ---
+    Scene scBefore = buildScene(before, 8);
+    const Mesh *signBefore = findMesh(scBefore, 8);
+    CHECK(signBefore != nullptr);
+    if (signBefore) {
+        std::vector<Tri> tris = transformMesh(*signBefore, before.camera);
+        std::vector<Tri> visible = clipCull(tris);
+        CHECK(!visible.empty());
+        bool hasA = false;
+        bool hasD = false;
+        bool inside = true;
+        for (const Tri &t : visible) {
+            CHECK(t.object == 8);
+            for (const Vertex &v : t.v) {
+                if (nearV3(v.position, A, 1e-4f) && nearV2(v.uv, V2{0.0f, 0.0f}, 1e-4f)) {
+                    hasA = true;
+                }
+                if (nearV3(v.position, D, 1e-4f) && nearV2(v.uv, V2{1.0f, 0.0f}, 1e-4f)) {
+                    hasD = true;
+                }
+                if (v.clip.w < 1.0f - 1e-4f || std::fabs(v.clip.x) > v.clip.w + 1e-4f ||
+                    std::fabs(v.clip.y) > v.clip.w + 1e-4f || std::fabs(v.clip.z) > v.clip.w + 1e-4f) {
+                    inside = false;
+                }
+            }
+        }
+        CHECK(hasA);
+        CHECK(hasD);
+        CHECK(inside);
+    }
+
+    Scene scAfter = buildScene(after, 8);
+    const Mesh *signAfter = findMesh(scAfter, 8);
+    CHECK(signAfter != nullptr);
+    if (signAfter) {
+        std::vector<Tri> tris = transformMesh(*signAfter, after.camera);
+        std::vector<Tri> visible = clipCull(tris);
+        CHECK(!visible.empty());
+        bool hasA = false;
+        bool hasI = false;
+        bool hasD = false;
+        bool inside = true;
+        for (const Tri &t : visible) {
+            CHECK(t.object == 8);
+            for (const Vertex &v : t.v) {
+                if (nearV3(v.position, A, 1e-4f)) {
+                    hasA = true;
+                }
+                if (nearV3(v.position, V3{-0.38f, 1.5f, 6.0f}, 1e-4f) &&
+                    nearV2(v.uv, V2{0.5f, 0.0f}, 1e-4f) && nearf(v.clip.w, 1.0f, 1e-4f)) {
+                    hasI = true;
+                }
+                if (nearV3(v.position, D, 1e-4f) && nearV2(v.uv, V2{1.0f, 0.0f}, 1e-4f)) {
+                    hasD = true;
+                }
+                if (v.clip.w < 1.0f - 1e-4f || std::fabs(v.clip.x) > v.clip.w + 1e-4f ||
+                    std::fabs(v.clip.y) > v.clip.w + 1e-4f || std::fabs(v.clip.z) > v.clip.w + 1e-4f) {
+                    inside = false;
+                }
+                if (v.position.z > 6.0f + 1e-4f) {           // 裁后不越过近平面（C1 下 z=6）
+                    inside = false;
+                }
+            }
+        }
+        CHECK(!hasA);                                        // A 被近平面裁掉
+        CHECK(hasI);                                         // t=0.5，UV=(0.5,0)
+        CHECK(hasD);                                         // 远端 D 保留
+        CHECK(inside);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -554,6 +742,7 @@ int main() {
     checkLoadObjAssets();
     checkLoadObjParser();
     checkBuildScene();
+    checkPipeline();
 
     if (g_failures == 0) {
         std::printf("checks: all passed\n");
