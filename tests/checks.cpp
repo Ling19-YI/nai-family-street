@@ -539,6 +539,100 @@ void checkBuildScene() {
     CHECK(c16 && c16->faces.size() == 512);
 }
 
+// ---------------------------------------------------------------- trace 自测
+
+void checkTraceNearest() {
+    Scene sc3Before = buildScene(preset(3, false), 8);   // 红墙
+    Scene sc3After = buildScene(preset(3, true), 8);     // 蓝墙
+
+    // 1. 实验三追迹验证：P=(0,0,0) -> Q=(-2,1,-0.7) 必须命中 #9 反光墙
+    const V3 P{0.0f, 0.0f, 0.0f};
+    const V3 Q{-2.0f, 1.0f, -0.7f};
+    const float expectedT_PQ = std::sqrt(2.0f * 2.0f + 1.0f * 1.0f + 0.7f * 0.7f);
+    const Ray rayPQ{P, V3{Q.x - P.x, Q.y - P.y, Q.z - P.z}};
+
+    const std::optional<Hit> hitRed = nearest(sc3Before, rayPQ);
+    CHECK(hitRed.has_value());
+    if (hitRed.has_value()) {
+        CHECK(hitRed->object == 9);
+        CHECK(nearf(hitRed->t, expectedT_PQ, 1e-3f));
+        CHECK(nearV3(hitRed->point, Q, 1e-3f));
+        CHECK(nearV3(hitRed->normal, V3{1.0f, 0.0f, 0.0f}, 1e-3f));
+        CHECK(nearRGB(hitRed->texColor, RGB{0.8f, 0.1f, 0.1f}, 1e-3f));
+    }
+
+    const std::optional<Hit> hitBlue = nearest(sc3After, rayPQ);
+    CHECK(hitBlue.has_value());
+    if (hitBlue.has_value()) {
+        CHECK(hitBlue->object == 9);
+        CHECK(nearV3(hitBlue->point, Q, 1e-3f));
+        CHECK(nearRGB(hitBlue->texColor, RGB{0.1f, 0.1f, 0.8f}, 1e-3f));
+    }
+
+    // 2. 实验二 / 实验三相机中心主射线：S=(0,1.5,4) -> P=(0,0,0) 命中 #5 砖纹广场，深度约 4.2720
+    const V3 S{0.0f, 1.5f, 4.0f};
+    const float expectedT_SP = std::sqrt(1.5f * 1.5f + 4.0f * 4.0f);
+    const std::optional<Hit> hitP = nearest(sc3Before, Ray{S, V3{P.x - S.x, P.y - S.y, P.z - S.z}});
+    CHECK(hitP.has_value());
+    if (hitP.has_value()) {
+        CHECK(hitP->object == 5);
+        CHECK(nearf(hitP->t, expectedT_SP, 1e-3f));
+        CHECK(nearV3(hitP->point, P, 1e-3f));
+        CHECK(nearV3(hitP->normal, V3{0.0f, 1.0f, 0.0f}, 1e-3f));
+    }
+
+    // 3. 挡板遮挡验证：P=(0,0,0) -> L=(3,4,0) 在 B=(1.5,2,0) 时被 #6 挡板遮挡，移至 B'=(2.7,2,0) 后畅通
+    const V3 L{3.0f, 4.0f, 0.0f};
+    const Ray rayPL{P, V3{L.x - P.x, L.y - P.y, L.z - P.z}};
+    Scene sc2Before = buildScene(preset(2, false), 8);
+    const std::optional<Hit> hitBaffle = nearest(sc2Before, rayPL);
+    CHECK(hitBaffle.has_value() && hitBaffle->object == 6 && hitBaffle->t < 5.0f);
+
+    const std::optional<Hit> hitClear = nearest(sc3Before, rayPL);
+    CHECK(!hitClear.has_value() || hitClear->t >= 5.0f - 1e-3f);
+
+    // 4. Q=(-2,1,-0.7) -> L=(3,4,0) 光路畅通（无中间遮挡）
+    const float distQL = std::sqrt(5.0f * 5.0f + 3.0f * 3.0f + 0.7f * 0.7f);
+    const std::optional<Hit> hitQL = nearest(sc3Before, Ray{Q, V3{L.x - Q.x, L.y - Q.y, L.z - Q.z}});
+    CHECK(!hitQL.has_value() || hitQL->t >= distQL - 1e-3f);
+
+    // 5. #8 条纹招牌交点验证：从 C1=(0,1.5,7) 射向 I=(-0.38,1.5,6.0)，命中 #8 且 UV=(0.5,0)
+    const V3 C1{0.0f, 1.5f, 7.0f};
+    const V3 I{-0.38f, 1.5f, 6.0f};
+    const std::optional<Hit> hitI = nearest(sc3Before, Ray{C1, V3{I.x - C1.x, I.y - C1.y, I.z - C1.z}});
+    CHECK(hitI.has_value());
+    if (hitI.has_value()) {
+        CHECK(hitI->object == 8);
+        CHECK(nearV3(hitI->point, I, 1e-3f));
+        CHECK(nearV2(hitI->uv, V2{0.5f, 0.0f}, 1e-3f));
+    }
+
+    // 6. 空射线返回 std::nullopt
+    CHECK(!nearest(sc3Before, Ray{V3{0.0f, 10.0f, 0.0f}, V3{0.0f, 1.0f, 0.0f}}).has_value());
+}
+
+void checkTraceFrame() {
+    State stOff = preset(3, false);
+    stOff.bounce = false;
+    State stOn = preset(3, false);
+    stOn.bounce = true;
+    Scene sc = buildScene(stOn, 8);
+
+    const std::optional<Hit> hitP = nearest(sc, Ray{V3{0.0f, 1.5f, 4.0f}, V3{0.0f, -1.5f, -4.0f}});
+    CHECK(hitP.has_value());
+    if (hitP.has_value()) {
+        const RGB bounceRgb = oneBounce(sc, stOn, *hitP);
+        CHECK(std::isfinite(bounceRgb.r) && std::isfinite(bounceRgb.g) && std::isfinite(bounceRgb.b));
+    }
+
+    const Image imgOff = trace(sc, stOff);
+    const Image imgOn = trace(sc, stOn);
+    CHECK(imgOff.width == 320 && imgOff.height == 240);
+    CHECK(imgOff.pixels.size() == 320u * 240u);
+    CHECK(imgOn.width == 320 && imgOn.height == 240);
+    CHECK(imgOn.pixels.size() == 320u * 240u);
+}
+
 } // namespace
 
 int main() {
@@ -554,6 +648,8 @@ int main() {
     checkLoadObjAssets();
     checkLoadObjParser();
     checkBuildScene();
+    checkTraceNearest();
+    checkTraceFrame();
 
     if (g_failures == 0) {
         std::printf("checks: all passed\n");
