@@ -3,11 +3,12 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：scene / tour / pipeline / trace / light（除 render）已完成（共 18 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
-tour 3 个（`follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
-trace 3 个（`nearest` / `oneBounce` / `trace`）与 light 2 个（`shadowMap` / `direct`）已实现并合并；
+**当前状态：scene / tour / pipeline / raster / trace 已完成，light 仅剩 `render`（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+tour 4 个（`preset` / `follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
+raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）、trace 4 个（`nearest` / `oneBounce` / `trace` / `logRow`）
+与 light 3 个（`inShadow` / `shadowMap` / `direct`）已实现并合并；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。剩 raster 2（`sampleTexture` / `rasterize`）与 light 的 `render` 共 3 个函数
+`main.cpp` 已接入 30fps 漫游推进与按键转发。仅剩 light 的 `render` 共 1 个函数
 （`render()` 仍是占位，窗口里暂时只有小地图；`trace()` 已能出非黑图，实验三预测已由 checks 断言）。
 
 ## 目录结构
@@ -79,13 +80,13 @@ ctest --test-dir build -C Debug --output-on-failure
 |---|---|---|---|---|
 | scene | `src/scene/scene.cpp` | 胡智杰 | `loadObj`（已有） `canopy`（已有） `buildScene`（已有） | 3 已有 / 0 待写 |
 | pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform`（已有） `clipCull`（已有） `cutNear`（已有） | 3 已有 / 0 待写 |
-| raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture` `rasterize` | 1 已有 / 2 待写 |
+| raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture`（已有） `rasterize`（已有） | 3 已有 / 0 待写 |
 | tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow`（已有） `drawMap`（已有） `handleKey`（已有） | 4 已有 / 0 待写 |
 | light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap`（已有） `direct`（已有） `render` | 3 已有 / 1 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest`（已有） `oneBounce`（已有） `trace`（已有） `logRow`（已有） | 4 已有 / 0 待写 |
 
-合计 21 个函数：已有 18 个（scene 3 + pipeline 3 + tour 4 + trace 4 + light 3 + `recoverUV`），
-待写 3 个（raster 2、light 的 `render`）。
+合计 21 个函数：已有 20 个（scene 3 + pipeline 3 + raster 3 + tour 4 + trace 4 + light 3），
+待写 1 个（light 的 `render`）。
 每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 
@@ -104,7 +105,8 @@ ctest --test-dir build -C Debug --output-on-failure
     （`-w ≤ x,y,z ≤ w`）与背面剔除（NDC 中逆时针为正面，与场景"几何法线 = (p1−p0)×(p2−p0) 朝外"一致）；
     `position / normal / uv / color` 仍是世界属性。
   - `rasterize` 的屏幕映射按左上原点：`sx = (ndc_x*0.5 + 0.5) * W`、`sy = (0.5 - ndc_y*0.5) * H`；
-    深度直接取 `clip.w`（正向、越大越远）；透视校正对 `uv/w`、`1/w` 插值后用 `recoverUV` 还原。
+    深度量纲为 `clip.w`（正向、越大越远），片元按 `1/w` 透视校正插值后取倒数；
+    UV 同样对 `uv/w`、`1/w` 插值，再用 `recoverUV` 还原。
   - 灯视角（`shadowMap`）复用同一 `transform` / `clipCull`，深度图存 `clip.w`。
 
 ## 场景与资源（scene，胡智杰）
