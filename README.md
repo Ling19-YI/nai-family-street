@@ -3,14 +3,13 @@
 计算机图形学 PBL：迷你三维展厅。从南口条纹招牌出发，沿步行街走到广场，在 S 停驻看路灯下的砖面，
 再绕过西侧橱窗依次参观 #1 奶龙、#2 奶蛋、#3 奶娃，三座展台共用 #4 双三次 Bézier 波浪雨棚。
 
-**当前状态：除 light 的 `render()` 外全部完成（共 20 / 21 个函数）**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
+**当前状态：全部 21 / 21 个函数已完成并合并**。scene 3 个（`loadObj` / `canopy` / `buildScene`）、
 tour 4 个（`preset` / `follow` / `drawMap` / `handleKey`）、pipeline 3 个（`transform` / `clipCull` / `cutNear`）、
 raster 3 个（`recoverUV` / `sampleTexture` / `rasterize`）、trace 4 个（`nearest` / `oneBounce` / `trace` / `logRow`）
-与 light 3 个（`inShadow` / `shadowMap` / `direct`）已实现并合并；
+与 light 4 个（`inShadow` / `shadowMap` / `direct` / `render`）全部实现；
 三件展品 OBJ（由 Naiwa Hub 社区站的 GLB 转换并减面，详见 `assets/models/NOTICE.md`）与砖面、条纹两张程序纹理已入库；
-`main.cpp` 已接入 30fps 漫游推进与按键转发。只剩 light 的 `render()`
-（串联光源遍、相机遍、着色与灯深度图预览），它合入后窗口就会显示三维画面；
-`trace()` 已能出非黑图，实验三预测由 checks 断言。
+`main.cpp` 已接入 30fps 漫游推进与按键转发，`render()` 已串起光源遍、相机遍、Flat/Gouraud/Phong 着色与灯深度图预览
+（按 `M` 时不再叠加小地图，避免压住深度图）。`trace()` 已能出非黑图，实验三预测由 checks 断言。
 
 ## 目录结构
 
@@ -83,11 +82,10 @@ ctest --test-dir build -C Debug --output-on-failure
 | pipeline | `src/pipeline/pipeline.cpp` | 何朗熙 | `transform`（已有） `clipCull`（已有） `cutNear`（已有） | 3 已有 / 0 待写 |
 | raster | `src/raster/raster.cpp` | 胡梓悦 | `recoverUV`（已有） `sampleTexture`（已有） `rasterize`（已有） | 3 已有 / 0 待写 |
 | tour | `src/tour/tour.cpp` | 陈方卓 | `preset`（已有） `follow`（已有） `drawMap`（已有） `handleKey`（已有） | 4 已有 / 0 待写 |
-| light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap`（已有） `direct`（已有） `render` | 3 已有 / 1 待写 |
+| light | `src/light/light.cpp` | 任颖 | `inShadow`（已有） `shadowMap`（已有） `direct`（已有） `render`（已有） | 4 已有 / 0 待写 |
 | trace | `src/trace/trace.cpp` | 黄邵辉 | `nearest`（已有） `oneBounce`（已有） `trace`（已有） `logRow`（已有） | 4 已有 / 0 待写 |
 
-合计 21 个函数：已有 20 个（scene 3 + pipeline 3 + raster 3 + tour 4 + trace 4 + light 3），
-待写 1 个（light 的 `render`）。
+合计 21 个函数：**21 个全部已有实现，0 待写**。
 每个待写函数在源码里有 `TODO(姓名)` 注释，写明输入、输出和自测标准；
 头文件 `include/street.hpp` 的注释是接口契约，单位和坐标约定以它为准。
 

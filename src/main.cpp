@@ -68,7 +68,9 @@ void advanceTour(int /*value*/) {
 void display() {
     // 每帧：CPU 渲染三维场景为图像，再叠加二维导航小地图，最后整幅像素输出。
     Image frame = render(g_app.scene, g_app.state);
-    drawMap(frame, g_app.state);
+    if (!g_app.state.showShadowMap) {
+        drawMap(frame, g_app.state);    // M 灯深度图预览时不叠小地图，避免压住深度图
+    }
 
     const int winW = g_app.state.width;
     const int winH = g_app.state.height;
@@ -134,7 +136,9 @@ int main(int argc, char **argv) {
     (void)argv;
     // 未找到课程 GLUT 包时的控制台降级入口：仍执行一次 CPU 渲染链路，便于无 GUI 环境自检。
     Image frame = render(g_app.scene, g_app.state);
-    drawMap(frame, g_app.state);
+    if (!g_app.state.showShadowMap) {
+        drawMap(frame, g_app.state);
+    }
     std::printf("street: console build (GLUT not found). frame %dx%d, %u meshes\n",
                 frame.width, frame.height, static_cast<unsigned>(g_app.scene.meshes.size()));
 #endif
