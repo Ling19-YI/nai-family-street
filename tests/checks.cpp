@@ -539,6 +539,105 @@ void checkBuildScene() {
     CHECK(c16 && c16->faces.size() == 512);
 }
 
+// tour 模块（陈方卓）：follow 路线与连续性、handleKey 按键语义、drawMap 小地图绘制。
+void checkTour() {
+    const Camera c0 = follow(0.0f);
+    CHECK(nearV3(c0.position, V3{0.0f, 1.5f, 8.0f}, 1e-3f));            // 入口 C0
+    CHECK(nearf(c0.target.x, 0.0f, 1e-3f) && c0.target.z < c0.position.z - 0.5f);   // 水平朝 -Z
+    const Camera cEnd = follow(1.0f);
+    CHECK(nearV3(cEnd.position, V3{4.6f, 1.5f, -4.1f}, 1e-2f));         // 东侧终点
+
+    float bestToS = 1e9f;
+    bool continuous = true;
+    V3 prev = c0.position;
+    for (int i = 1; i <= 400; ++i) {
+        const Camera c = follow(static_cast<float>(i) / 400.0f);
+        const float dxS = c.position.x - 0.0f;
+        const float dyS = c.position.y - 1.5f;
+        const float dzS = c.position.z - 4.0f;
+        const float dS = std::sqrt(dxS * dxS + dyS * dyS + dzS * dzS);
+        if (dS < bestToS) {
+            bestToS = dS;
+        }
+        const float dx = c.position.x - prev.x;
+        const float dy = c.position.y - prev.y;
+        const float dz = c.position.z - prev.z;
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) > 0.5f) {
+            continuous = false;
+        }
+        prev = c.position;
+    }
+    CHECK(bestToS < 0.05f);        // 路线经过 S=(0,1.5,4)
+    CHECK(continuous);             // 全程无跳变
+
+    const Camera cMid = follow(0.5f);   // 过 S 之后视线向下看 P / 展台
+    CHECK(cMid.target.y < cMid.position.y);
+    for (int i = 0; i <= 10; ++i) {
+        const Camera c = follow(static_cast<float>(i) / 10.0f);
+        CHECK(nearf(c.up.y, 1.0f, 1e-4f));
+        CHECK(nearf(c.vFovDeg, 60.0f, 1e-3f));
+        CHECK(nearf(c.aspect, 4.0f / 3.0f, 1e-4f));
+    }
+
+    // handleKey：空格暂停/继续；H 回到 S 并看向 P；1～3 复位；Enter 切前后态；F/M/T 切换
+    State s = preset(0, false);
+    CHECK(!s.paused);
+    handleKey(' ', s);
+    CHECK(s.paused);
+    handleKey(' ', s);
+    CHECK(!s.paused);
+
+    s.camera.position = V3{1.0f, 2.0f, 3.0f};
+    handleKey('H', s);
+    CHECK(nearV3(s.camera.position, V3{0.0f, 1.5f, 4.0f}, 1e-4f));
+    CHECK(nearV3(s.camera.target, V3{0.0f, 0.0f, 0.0f}, 1e-4f));
+
+    s = preset(0, false);
+    handleKey('2', s);
+    CHECK(s.experiment == 2 && !s.after);
+    CHECK(nearV3(s.camera.position, V3{0.0f, 1.5f, 4.0f}, 1e-4f));
+    CHECK(nearV3(s.camera.target, V3{0.0f, 0.0f, 0.0f}, 1e-4f));
+    CHECK(nearf(s.baffle.x, 1.5f, 1e-4f));
+    handleKey(13, s);              // Enter：实验二改前 -> 改后，只动挡板 X
+    CHECK(s.experiment == 2 && s.after);
+    CHECK(nearf(s.baffle.x, 2.7f, 1e-4f));
+    CHECK(nearV3(s.camera.position, V3{0.0f, 1.5f, 4.0f}, 1e-4f));
+
+    State m = preset(0, false);    // 默认 Phong；循环次序 Flat -> Gouraud -> Phong
+    handleKey('F', m);
+    CHECK(m.shading == ShadeMode::Flat);
+    handleKey('F', m);
+    CHECK(m.shading == ShadeMode::Gouraud);
+    handleKey('f', m);
+    CHECK(m.shading == ShadeMode::Phong);
+    handleKey('M', m);
+    CHECK(m.showShadowMap);
+    handleKey('m', m);
+    CHECK(!m.showShadowMap);
+    handleKey('T', m);
+    CHECK(m.bounce);
+
+    // drawMap：640×480 帧上确实写入像素；过小的帧不改动、不越界
+    Image img(640, 480);
+    drawMap(img, preset(0, false));
+    int lit = 0;
+    for (const RGB &p : img.pixels) {
+        if (p.r + p.g + p.b > 0.01f) {
+            ++lit;
+        }
+    }
+    CHECK(lit > 500);
+    Image tiny(64, 48);
+    drawMap(tiny, preset(0, false));
+    bool untouched = true;
+    for (const RGB &p : tiny.pixels) {
+        if (p.r > 0.0f || p.g > 0.0f || p.b > 0.0f) {
+            untouched = false;
+        }
+    }
+    CHECK(untouched);
+}
+
 } // namespace
 
 int main() {
@@ -554,6 +653,7 @@ int main() {
     checkLoadObjAssets();
     checkLoadObjParser();
     checkBuildScene();
+    checkTour();
 
     if (g_failures == 0) {
         std::printf("checks: all passed\n");
