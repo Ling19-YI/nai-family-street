@@ -1,9 +1,8 @@
 // 奶家人街区 —— 交互光照与阴影（05 任颖）
 // 职责：局部光照、Flat/Gouraud/Phong 着色、灯视角深度图与逐片元阴影。
 //
-// 本文件当前完成：shadowMap（光源遍）与 direct（直射项）。
-// render 需要 transform / clipCull / rasterize（何朗熙、胡梓悦），待第一轮管线跑通后再接入，
-// 见文件末尾 TODO。
+// 本文件当前完成：shadowMap（光源遍）、direct（单灯直射项，供实验二与光追复用）、
+// 以及 render 的着色模型——半球环境光 + 街灯点光 + 3×3 PCF 软阴影 + ACES 压缩。
 #include "street.hpp"
 
 #include <algorithm>
@@ -188,6 +187,18 @@ const float kShadowBias = 0.02f;
 const float kPreviewNear = 0.5f;
 const float kPreviewFar = 6.0f;
 
+// ---------------------------------------------------------------------------
+// 重做后的着色模型：半球环境光（天光 + 地面反弹）+ 街灯点光 + 3×3 PCF + ACES 压缩
+// ---------------------------------------------------------------------------
+
+// 环境项拆上下两半：朝上的面吃天光、朝下的面吃地面反弹，被遮挡时不再是"一块黑"
+const RGB kAmbientSky{0.50f, 0.58f, 0.70f};
+const RGB kAmbientGround{0.34f, 0.31f, 0.29f};
+const float kAmbientScale = 0.40f;
+
+// MTL 里的 Ks 直接乘能量会过曝，统一压到 0.2 以内再参与高光
+const float kSpecularLimit = 0.20f;
+
 RGB addRGB(const RGB &a, const RGB &b) {
     return RGB{a.r + b.r, a.g + b.g, a.b + b.b};
 }
@@ -196,8 +207,23 @@ RGB mulRGB(const RGB &c, float k) {
     return RGB{c.r * k, c.g * k, c.b * k};
 }
 
+RGB mixRGB(const RGB &a, const RGB &b, float t) {
+    return RGB{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
 float clamp01(float v) {
     return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+}
+
+// ACES 拟合曲线：把线性高光压进 0–1，近处不再整片饱和、远处也不会直接死黑
+float toneMap(float x) {
+    const float a = 2.51f;
+    const float b = 0.03f;
+    const float c = 2.43f;
+    const float d = 0.59f;
+    const float e = 0.14f;
+    const float v = (x * (a * x + b)) / (x * (c * x + d) + e);
+    return clamp01(v);
 }
 
 void clipAndRaster(const LightView &view, const V3 q[3], DepthMap &map) {
@@ -352,26 +378,83 @@ std::vector<Tri> buildTriangles(const Scene &scene, const Camera &camera, ShadeM
 }
 
 // 片元世界位置 -> 阴影图像素，做一次遮挡比较；落在灯视锥外则不参与遮挡判定。
-bool shadowLookup(const LightView &view, const DepthMap &map, const V3 &world, bool &blocked) {
+// （单点比较的版本已被下面的 3×3 PCF 取代，这里只保留 3×3 的实现。）
+
+// 3×3 PCF：返回可见度 1（全亮）～0（全遮挡）。bias 随入射角放大，斜面上不再出条纹。
+float shadowVisibility(const LightView &view, const DepthMap &map, const V3 &world,
+                       const V3 &n, const V3 &lightDir) {
     const V3 d = sub3(world, view.eye);
     const float z = dot3(d, view.forward);
     if (z <= kLightNear || z > kLightFar) {
-        return false;
+        return 1.0f;                       // 灯视锥外不参与遮挡判定
     }
     const float ndcX = dot3(d, view.right) / (z * view.tanHalfX);
     const float ndcY = dot3(d, view.up) / (z * view.tanHalfY);
     if (ndcX < -1.0f || ndcX > 1.0f || ndcY < -1.0f || ndcY > 1.0f) {
-        return false;
+        return 1.0f;
     }
-    int px = static_cast<int>((ndcX * 0.5f + 0.5f) * static_cast<float>(map.width));
-    int py = static_cast<int>((0.5f - ndcY * 0.5f) * static_cast<float>(map.height));
-    px = std::clamp(px, 0, map.width - 1);
-    py = std::clamp(py, 0, map.height - 1);
-    const float closest = map.depth[static_cast<std::size_t>(py) *
-                                        static_cast<std::size_t>(map.width) +
-                                    static_cast<std::size_t>(px)];
-    blocked = inShadow(z, closest, kShadowBias);
-    return true;
+    const float fx = (ndcX * 0.5f + 0.5f) * static_cast<float>(map.width) - 0.5f;
+    const float fy = (0.5f - ndcY * 0.5f) * static_cast<float>(map.height) - 0.5f;
+    const int cx = static_cast<int>(fx);
+    const int cy = static_cast<int>(fy);
+
+    const float nDotL = std::max(0.0f, dot3(n, lightDir));
+    const float bias = kShadowBias * (1.0f + 3.0f * (1.0f - nDotL));
+
+    int occluded = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int px = std::clamp(cx + dx, 0, map.width - 1);
+            const int py = std::clamp(cy + dy, 0, map.height - 1);
+            const float closest = map.depth[static_cast<std::size_t>(py) *
+                                                static_cast<std::size_t>(map.width) +
+                                            static_cast<std::size_t>(px)];
+            if (inShadow(z, closest, bias)) {
+                ++occluded;
+            }
+        }
+    }
+    return 1.0f - static_cast<float>(occluded) / 9.0f;
+}
+
+// 逐片元着色：半球环境光 + 街灯直射（乘 PCF 可见度），Phong 档再叠 Blinn 高光。
+RGB shadeSurface(const V3 &point, const V3 &normal, const RGB &albedo, const State &state,
+                 bool phong, const Material *mat, float visibility) {
+    const V3 n = normalize3(normal);
+
+    // 半球环境光：法线朝上吃天光，朝下吃地面反弹，中间平滑过渡
+    const float w = 0.5f + 0.5f * n.y;
+    const RGB ambientColor = mixRGB(kAmbientGround, kAmbientSky, clamp01(w));
+    const RGB tint = mulRGB(albedo, kAmbientScale);
+    RGB color{tint.r * ambientColor.r, tint.g * ambientColor.g, tint.b * ambientColor.b};
+
+    const V3 toLight = sub3(state.light, point);
+    const float dist2 = dot3(toLight, toLight);
+    if (dist2 <= 1e-8f || visibility <= 0.0f) {
+        return color;
+    }
+    const V3 l = mul3(toLight, 1.0f / std::sqrt(dist2));
+    const float nDotL = std::max(0.0f, dot3(n, l));
+    if (nDotL <= 0.0f) {
+        return color;                      // 背面朝灯，只剩环境光
+    }
+
+    const float irradiance = kLightPower / dist2;
+    const float energy = nDotL * irradiance * visibility;
+    color = addRGB(color, mulRGB(albedo, energy));
+
+    if (phong) {
+        const V3 toEye = normalize3(sub3(state.camera.position, point));
+        const V3 half = normalize3(add3(l, toEye));
+        const RGB specular = mat ? mat->specular : RGB{0.2f, 0.2f, 0.2f};
+        const float shininess = mat ? std::max(8.0f, mat->shininess) : 32.0f;
+        const float specFactor = std::pow(std::max(0.0f, dot3(n, half)), shininess);
+        const RGB ks{std::min(specular.r, kSpecularLimit),
+                     std::min(specular.g, kSpecularLimit),
+                     std::min(specular.b, kSpecularLimit)};
+        color = addRGB(color, mulRGB(ks, specFactor * irradiance * visibility));
+    }
+    return color;
 }
 
 } // namespace
@@ -429,47 +512,39 @@ Image render(const Scene &scene, const State &state) {
     DepthMap zbuf(frame.width, frame.height);
     const std::vector<Fragment> fragments = rasterize(visible, scene, zbuf);
 
-    // 逐片元着色：三种模式都做阴影测试（inShadow），差别只在法线来源与高光
+    // 逐片元着色：半球环境光 + 街灯直射，遮挡用 3×3 PCF 得到 0～1 的可见度而不是布尔开关
     for (const Fragment &f : fragments) {
         if (f.x < 0 || f.x >= frame.width || f.y < 0 || f.y >= frame.height) {
             continue;
         }
-        bool blocked = false;
-        if (!shadowLookup(lightView, shadow, f.position, blocked)) {
-            blocked = false;                       // 灯照不到的视锥外区域不判阴影
+
+        const V3 normal = (state.shading == ShadeMode::Flat) ? f.normal : normalize3(f.normal);
+        const V3 toLight = sub3(state.light, f.position);
+        const float dist2 = dot3(toLight, toLight);
+        const V3 lightDir = (dist2 > 1e-8f) ? mul3(toLight, 1.0f / std::sqrt(dist2))
+                                            : V3{0.0f, 1.0f, 0.0f};
+
+        // 先判朝向：背对灯的面只剩环境光，省掉 9 次阴影图采样（整场景约一半片元）
+        float visibility = 0.0f;
+        if (dot3(normal, lightDir) > 0.0f) {
+            visibility = shadowVisibility(lightView, shadow, f.position, normal, lightDir);
         }
 
-        const RGB albedo = f.texColor;
-        RGB color = direct(f.position, f.normal, albedo, state, blocked);
+        const Material *mat =
+            (f.object >= 1 && f.object < kMaxObjectId) ? materials[f.object] : nullptr;
+        RGB color = shadeSurface(f.position, normal, f.texColor, state,
+                                 state.shading == ShadeMode::Phong, mat, visibility);
 
-        // 高光只在 Phong 逐片元叠加：direct 的签名没有视线方向，只能在这里加
-        if (state.shading == ShadeMode::Phong && !blocked) {
-            const V3 toLight = sub3(state.light, f.position);
-            const float dist2 = dot3(toLight, toLight);
-            if (dist2 > 1e-8f) {
-                const V3 l = mul3(toLight, 1.0f / std::sqrt(dist2));
-                const V3 n = normalize3(f.normal);
-                const float nDotL = dot3(n, l);
-                if (nDotL > 0.0f) {
-                    const V3 toEye = normalize3(sub3(state.camera.position, f.position));
-                    const V3 half = normalize3(add3(l, toEye));
-                    const Material *mat =
-                        (f.object >= 1 && f.object < kMaxObjectId) ? materials[f.object] : nullptr;
-                    const RGB specular = mat ? mat->specular : RGB{0.2f, 0.2f, 0.2f};
-                    const float shininess = mat ? mat->shininess : 32.0f;
-                    const float specFactor =
-                        std::pow(std::max(0.0f, dot3(n, half)), shininess);
-                    const float irradiance = kLightPower / dist2;   // 与直射同一条衰减
-                    color = addRGB(color, mulRGB(specular, specFactor * irradiance));
-                }
-            }
-        }
-
+        // 曝光在前、ACES 压缩在后：先按曝光拉到目标亮度，再压高光，最后才截断
         color = mulRGB(color, state.exposure);
-        frame.at(f.x, f.y) = RGB{clamp01(color.r), clamp01(color.g), clamp01(color.b)};
+        frame.at(f.x, f.y) = RGB{toneMap(color.r), toneMap(color.g), toneMap(color.b)};
     }
 
     return frame;
 }
 
 } // namespace street
+
+
+
+
