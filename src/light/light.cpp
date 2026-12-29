@@ -457,6 +457,124 @@ RGB shadeSurface(const V3 &point, const V3 &normal, const RGB &albedo, const Sta
     return color;
 }
 
+// 实验三的一次回弹（T 键）：把 #9 西侧反光墙当成一块面光源做二次照明近似。
+// 光追侧由 oneBounce 用 16 条半球采样给出精确值；光栅侧逐片元打不动射线，
+// 这里用"墙的平均辐亮度 × 面积 × 两个余弦 / 距离平方"的解析式，
+// 红/蓝墙对照时通道方向与 oneBounce 一致（红墙偏红、蓝墙偏蓝）。
+struct WallBounce {
+    static constexpr int kMaxSamples = 12;
+    bool valid = false;
+    int count = 0;
+    V3 normal{1.0f, 0.0f, 0.0f};
+    float areaShare = 0.0f;                  // 每个采样点代表的面积（A / count）
+    V3 point[kMaxSamples];
+    RGB radiance[kMaxSamples];               // 各采样点的出射辐亮度（已除以 π）
+};
+
+WallBounce buildWallBounce(const Scene &scene, const State &state) {
+    WallBounce wall;
+    for (const Mesh &mesh : scene.meshes) {
+        if (mesh.object != 9 || mesh.faces.empty()) {
+            continue;
+        }
+        // 面积与面积加权法线
+        V3 normalSum{0.0f, 0.0f, 0.0f};
+        float area = 0.0f;
+        for (const auto &face : mesh.faces) {
+            const V3 &a = mesh.positions[face[0].position];
+            const V3 &b = mesh.positions[face[1].position];
+            const V3 &c = mesh.positions[face[2].position];
+            const V3 n = cross3(sub3(b, a), sub3(c, a));
+            const float triArea = 0.5f * std::sqrt(dot3(n, n));
+            if (triArea <= 0.0f) {
+                continue;
+            }
+            normalSum = add3(normalSum, mul3(normalize3(n), triArea));
+            area += triArea;
+        }
+        if (area <= 1e-6f) {
+            continue;
+        }
+        wall.valid = true;
+        wall.normal = dot3(normalSum, normalSum) > 1e-12f ? normalize3(normalSum)
+                                                           : V3{1.0f, 0.0f, 0.0f};
+
+        // 采样点：在墙的平面里铺 3×3 网格（取格心），每个点代表 A/9 的面积。
+        // 只用顶点会在墙角和贴地处取到最暗的点，整面回弹会被低估。
+        const V3 n = wall.normal;
+        const V3 helper = (std::fabs(n.y) < 0.9f) ? V3{0.0f, 1.0f, 0.0f} : V3{1.0f, 0.0f, 0.0f};
+        const V3 u = normalize3(cross3(n, helper));
+        const V3 v = cross3(n, u);
+        const V3 origin = mesh.positions[mesh.faces.front()[0].position];
+        float uMin = 1e30f, uMax = -1e30f, vMin = 1e30f, vMax = -1e30f;
+        for (const auto &face : mesh.faces) {
+            for (const Corner &corner : face) {
+                const V3 rel = sub3(mesh.positions[corner.position], origin);
+                const float du = dot3(rel, u);
+                const float dv = dot3(rel, v);
+                uMin = std::min(uMin, du);
+                uMax = std::max(uMax, du);
+                vMin = std::min(vMin, dv);
+                vMax = std::max(vMax, dv);
+            }
+        }
+        constexpr int kGrid = 3;
+        wall.count = 0;
+        for (int iy = 0; iy < kGrid; ++iy) {
+            for (int ix = 0; ix < kGrid; ++ix) {
+                const float fu = uMin + (static_cast<float>(ix) + 0.5f) / kGrid * (uMax - uMin);
+                const float fv = vMin + (static_cast<float>(iy) + 0.5f) / kGrid * (vMax - vMin);
+                const V3 p = add3(add3(origin, mul3(u, fu)), mul3(v, fv));
+                wall.point[wall.count] = p;
+
+                const V3 toLight = sub3(state.light, p);
+                const float dist2 = dot3(toLight, toLight);
+                RGB radiance{0.0f, 0.0f, 0.0f};
+                if (dist2 > 1e-8f) {
+                    const V3 l = mul3(toLight, 1.0f / std::sqrt(dist2));
+                    const float cosW = std::max(0.0f, dot3(wall.normal, l));
+                    radiance =
+                        mulRGB(mesh.material.albedo, (kLightPower / dist2) * cosW / 3.14159265f);
+                }
+                wall.radiance[wall.count] = radiance;
+                ++wall.count;
+            }
+        }
+        wall.areaShare = area / static_cast<float>(wall.count);
+        break;
+    }
+    return wall;
+}
+
+// 单个片元收到的回弹：把每个采样点当成一小块面元，累加 L·A_i·cosθ面·cosθ墙 / d²，再乘自身 albedo。
+RGB wallBounceAt(const WallBounce &wall, const V3 &point, const V3 &normal,
+                 const RGB &albedo) {
+    if (!wall.valid || wall.count <= 0) {
+        return RGB{0.0f, 0.0f, 0.0f};
+    }
+    float sumR = 0.0f;
+    float sumG = 0.0f;
+    float sumB = 0.0f;
+    for (int i = 0; i < wall.count; ++i) {
+        const V3 d = sub3(wall.point[i], point);
+        const float dist2 = dot3(d, d);
+        if (dist2 <= 1e-6f) {
+            continue;
+        }
+        const V3 l = mul3(d, 1.0f / std::sqrt(dist2));
+        const float cosSurface = std::max(0.0f, dot3(normal, l));
+        const float cosWall = std::max(0.0f, dot3(wall.normal, mul3(l, -1.0f)));
+        if (cosSurface <= 0.0f || cosWall <= 0.0f) {
+            continue;
+        }
+        const float formFactor = wall.areaShare * cosSurface * cosWall / dist2;
+        sumR += wall.radiance[i].r * formFactor;
+        sumG += wall.radiance[i].g * formFactor;
+        sumB += wall.radiance[i].b * formFactor;
+    }
+    return RGB{sumR * albedo.r, sumG * albedo.g, sumB * albedo.b};
+}
+
 } // namespace
 
 Image render(const Scene &scene, const State &state) {
@@ -512,6 +630,9 @@ Image render(const Scene &scene, const State &state) {
     DepthMap zbuf(frame.width, frame.height);
     const std::vector<Fragment> fragments = rasterize(visible, scene, zbuf);
 
+    // T 键打开时，先把 #9 反光墙折算成一块等效面光源（每帧一次，逐片元只做解析式）
+    const WallBounce wall = state.bounce ? buildWallBounce(scene, state) : WallBounce{};
+
     // 逐片元着色：半球环境光 + 街灯直射，遮挡用 3×3 PCF 得到 0～1 的可见度而不是布尔开关
     for (const Fragment &f : fragments) {
         if (f.x < 0 || f.x >= frame.width || f.y < 0 || f.y >= frame.height) {
@@ -535,6 +656,11 @@ Image render(const Scene &scene, const State &state) {
         RGB color = shadeSurface(f.position, normal, f.texColor, state,
                                  state.shading == ShadeMode::Phong, mat, visibility);
 
+        // T 键的一次回弹：墙面反射的间接光按片元自身 albedo 记账，红墙偏红、蓝墙偏蓝
+        if (wall.valid) {
+            color = addRGB(color, wallBounceAt(wall, f.position, normal, f.texColor));
+        }
+
         // 曝光在前、ACES 压缩在后：先按曝光拉到目标亮度，再压高光，最后才截断
         color = mulRGB(color, state.exposure);
         frame.at(f.x, f.y) = RGB{toneMap(color.r), toneMap(color.g), toneMap(color.b)};
@@ -544,6 +670,7 @@ Image render(const Scene &scene, const State &state) {
 }
 
 } // namespace street
+
 
 
 
