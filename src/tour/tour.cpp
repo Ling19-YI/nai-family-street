@@ -20,19 +20,19 @@ namespace {
 //   C0 南口 (0,1.5,8) → 直行 → S 停驻点 (0,1.5,4)，这一段与实验二共用
 //   之后接三段三次 Bézier：沿巷子北上经过雨棚下的奶蛋，再拐向东侧荷塘看奶娃
 // ---------------------------------------------------------------------------
-const V3 kC0{0.0f, 1.5f, 8.0f};           // 入口（街口斑马线前）
+const V3 kC0{0.8f, 1.6f, 17.4f};          // 起点在南岸路人行道：隔着斑马线正对茶室门口的 #1
 const V3 kS{0.0f, 1.5f, 4.0f};            // 停驻点 S（实验二/三机位，保持不变）
 const V3 kP{0.0f, 0.0f, 0.0f};            // 停驻时注视的砖面点 P
 const V3 kEx1{-3.42f, 0.60f, 7.04f};      // #1 小奶娃：茶室门口（街口左手边）
 const V3 kEx2{0.95f, 0.78f, -4.15f};      // #2 奶蛋：北侧波浪雨棚下
 const V3 kEx3{8.38f, 0.80f, -6.36f};      // #3 奶娃：东侧荷塘边
-const V3 kA2{2.60f, 1.5f, -2.90f};        // 雨棚南口（从东侧让开奶蛋约 2.4 m）
-const V3 kC2{3.90f, 1.5f, -4.50f};        // 雨棚北口转角（茶楼在南侧约 1 m 外）
+const V3 kA2{4.10f, 1.5f, -1.60f};        // 书店西墙外（书店占 x 4.6~9.8 / z -2.6~4.6）
+const V3 kC2{5.60f, 1.5f, -3.10f};        // 过了书店北边界，站到雨棚东侧开阔地中央
 const V3 kGoal{7.05f, 1.5f, -3.30f};      // 荷塘南岸终点（隔水正对奶娃）
 
 // 小地图覆盖的世界范围：要装下三件展品（x -3.4~8.4，z -6.4~7.0）和整条路线
 constexpr float kMapX0 = -4.6f, kMapX1 = 9.4f;      // x 向西留店铺、向东留荷塘
-constexpr float kMapZ0 = -7.8f, kMapZ1 = 9.2f;      // z 向北留茶楼、向南留街口
+constexpr float kMapZ0 = -7.8f, kMapZ1 = 19.6f;     // z 向北留茶楼、向南留到马路对面（起点）
 
 // 单段路径：line 为真时只用 p0→p3 直线，否则为三次 Bézier
 struct Seg {
@@ -87,9 +87,9 @@ struct RouteData {
 RouteData buildRoute() {
     RouteData r;
     r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段 C0 → S
-    r.segs.push_back(Seg{kS, V3{0.60f, 1.5f, 2.10f}, V3{1.60f, 1.5f, -0.80f}, kA2, false});
-    r.segs.push_back(Seg{kA2, V3{2.90f, 1.5f, -3.60f}, V3{3.60f, 1.5f, -4.10f}, kC2, false});
-    r.segs.push_back(Seg{kC2, V3{4.90f, 1.5f, -4.20f}, V3{6.10f, 1.5f, -3.40f}, kGoal, false});
+    r.segs.push_back(Seg{kS, V3{1.60f, 1.5f, 2.40f}, V3{3.70f, 1.5f, 0.70f}, kA2, false});
+    r.segs.push_back(Seg{kA2, V3{4.30f, 1.5f, -2.30f}, V3{5.20f, 1.5f, -2.90f}, kC2, false});
+    r.segs.push_back(Seg{kC2, V3{6.00f, 1.5f, -3.30f}, V3{6.60f, 1.5f, -3.30f}, kGoal, false});
 
     r.cum.push_back(0.0f);
     for (const Seg &s : r.segs) {
@@ -119,7 +119,9 @@ void locate(const RouteData &r, float d, int &seg, float &u) {
     const float sLoc = d - r.cum[seg];
     const std::vector<float> &L = r.local[seg];
     int k = 0;
-    while (k + 1 < static_cast<int>(L.size()) && sLoc > L[k + 1]) ++k;
+    // 停在倒数第一格：终点处 sLoc 可能比最后一个采样点大一点点（浮点误差），
+    // 若不设上界 k 会走到 size-1，随后 L[k+1] 就越界了。
+    while (k + 2 < static_cast<int>(L.size()) && sLoc > L[k + 1]) ++k;
     const float span = L[k + 1] - L[k];
     const float frac = span > 1e-6f ? clamp01((sLoc - L[k]) / span) : 0.0f;
     u = (static_cast<float>(k) + frac) / static_cast<float>(kSamples);
@@ -254,7 +256,9 @@ State preset(int experiment, bool after) {
         s.bounce = true;
         break;
     default:
-        // 0 或未知编号：默认状态（C0，水平看向 -Z）。
+        // 0 或未知编号：默认状态（C0，水平看向 -Z）。相机跟路线起点同源，避免开局闪一下旧街口。
+        s.camera.position = kC0;
+        s.camera.target = V3{kC0.x, kC0.y, kC0.z - 1.0f};
         break;
     }
     return s;
@@ -293,14 +297,16 @@ Camera follow(float t) {
     V3 dirAhead = norm3(sub(lookAhead, cam.position));
     if (dist3(dirAhead, V3{0.0f, 0.0f, 0.0f}) < 0.5f) dirAhead = V3{0.0f, 0.0f, -1.0f};
 
-    const float dCorner = r.cum[3];                          // 雨棚北口转角处的弧长
-    const float g1 = 1.0f - smoothstep(2.60f, 4.20f, d);     // 街口看 #1：走过就交还给路
-    const float g2 = 1.0f - smoothstep(dCorner - 0.60f, dCorner + 0.20f, d);   // 转角后不再回头看 #2
-    const float g3 = smoothstep(dCorner + 0.20f, dCorner + 1.40f, d);          // 转角后展开 #3
+    const float dCorner = r.cum[3];                          // 荷塘岸转向处的弧长
+    const float dTurn = r.cum[2];                            // 雨棚东南角（离开 #2 展位）的弧长
+    const float g1 = 1.0f - smoothstep(7.50f, 9.60f, d);     // 隔马路看 #1：走过斑马线进街口再交还给路
+    const float g2 = 1.0f - smoothstep(dTurn - 2.30f, dTurn - 1.20f, d);      // 快出雨棚就交还给路，别半看展品半看墙
+    const float g3 = smoothstep(dTurn + 0.30f, dTurn + 1.50f, d);             // 一离开雨棚就把 #3 展开
     // #2 用"距离钟形"：约 4 m 处最好看；贴到 2 m 以内就交还给路（不然贴着展台只看到鼻子）
     const float dist2 = dist3(cam.position, kEx2);
-    const float a2 = clamp01(1.0f - std::fabs(dist2 - 4.2f) / 2.6f) * g2;
-    const float a3 = (1.0f - smoothstep(2.50f, 8.50f, dist3(cam.position, kEx3))) * g3;
+    const float a2 = clamp01(1.0f - std::fabs(dist2 - 6.2f) / 2.4f) * g2;
+    // #3 同样用距离钟形：岸边约 4.2 m 最好看，太近太远都交还给路
+    const float a3 = clamp01(1.0f - std::fabs(dist3(cam.position, kEx3) - 4.2f) / 3.0f) * g3;
 
     V3 dirEx = dirAhead;
     float wAim = 0.0f;
@@ -317,6 +323,14 @@ Camera follow(float t) {
         // 离场段：只看荷塘边的 #3
         dirEx = norm3(sub(kEx3, cam.position));
         wAim = a3;
+    }
+
+    // 最后几米路程本身是横向靠岸，方向与"看荷塘"差 40° 以上：这段时间强制锁定 #3，
+    // 否则 #3 会被挤出画面左侧，正好落在行道树和书店墙后面。
+    const float wLock = smoothstep(r.total - 6.0f, r.total - 1.6f, d);
+    if (wLock > 0.0f) {
+        dirEx = norm3(sub(kEx3, cam.position));
+        wAim = std::max(wAim, wLock);
     }
 
     const V3 dirFinal = norm3(mix3(dirAhead, dirEx, clamp01(wAim)));

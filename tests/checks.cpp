@@ -77,7 +77,7 @@ void checkDefaultState() {
     State s = preset(0, false);
     CHECK(s.experiment == 0);
     CHECK(s.after == false);
-    CHECK(nearV3(s.camera.position, V3{0.0f, 1.5f, 8.0f}));
+    CHECK(nearV3(s.camera.position, V3{0.8f, 1.6f, 17.4f}));   // 默认态 C0：南岸马路对面
     CHECK(nearf(s.camera.vFovDeg, 60.0f));
     CHECK(nearf(s.camera.aspect, 4.0f / 3.0f));
     CHECK(nearf(s.camera.nearPlane, 1.0f));
@@ -564,8 +564,9 @@ void checkBuildScene() {
 // tour 模块（陈方卓）：follow 路线与连续性、handleKey 按键语义、drawMap 小地图绘制。
 void checkTour() {
     const Camera c0 = follow(0.0f);
-    CHECK(nearV3(c0.position, V3{0.0f, 1.5f, 8.0f}, 1e-3f));            // 入口 C0
-    CHECK(c0.target.x < -1.0f && c0.target.z < c0.position.z - 0.5f);   // 街口先看西侧茶室门口的 #1
+    CHECK(nearV3(c0.position, V3{0.8f, 1.6f, 17.4f}, 1e-3f));          // 起点 C0：南岸马路对面
+    CHECK(c0.position.z > 16.0f && c0.target.z < c0.position.z - 2.0f &&
+          c0.target.x < 0.5f);                                        // 起点在南岸马路对面，视线指向茶室门口的 #1
     const Camera cEnd = follow(1.0f);
     CHECK(nearV3(cEnd.position, V3{7.05f, 1.5f, -3.30f}, 1e-2f));       // 荷塘南岸终点
 
