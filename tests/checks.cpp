@@ -565,9 +565,9 @@ void checkBuildScene() {
 void checkTour() {
     const Camera c0 = follow(0.0f);
     CHECK(nearV3(c0.position, V3{0.0f, 1.5f, 8.0f}, 1e-3f));            // 入口 C0
-    CHECK(nearf(c0.target.x, 0.0f, 1e-3f) && c0.target.z < c0.position.z - 0.5f);   // 水平朝 -Z
+    CHECK(c0.target.x < -1.0f && c0.target.z < c0.position.z - 0.5f);   // 街口先看西侧茶室门口的 #1
     const Camera cEnd = follow(1.0f);
-    CHECK(nearV3(cEnd.position, V3{4.6f, 1.5f, -4.1f}, 1e-2f));         // 东侧终点
+    CHECK(nearV3(cEnd.position, V3{7.05f, 1.5f, -3.30f}, 1e-2f));       // 荷塘南岸终点
 
     float bestToS = 1e9f;
     bool continuous = true;

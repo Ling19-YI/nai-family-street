@@ -16,16 +16,23 @@ namespace street {
 namespace {
 
 // ---------------------------------------------------------------------------
-// 路线常量（与计划书第 1、2 页一致）
-//   C0 南口 (0,1.5,8) → 直行 → S 停驻点 (0,1.5,4)，两段共线
-//   之后接两段三次 Bézier：先绕到西侧橱窗前，再横向绕到东侧终点
+// 路线常量（按街头巷子版本的三个新展位重排）
+//   C0 南口 (0,1.5,8) → 直行 → S 停驻点 (0,1.5,4)，这一段与实验二共用
+//   之后接三段三次 Bézier：沿巷子北上经过雨棚下的奶蛋，再拐向东侧荷塘看奶娃
 // ---------------------------------------------------------------------------
-const V3 kC0{0.0f, 1.5f, 8.0f};          // 入口
-const V3 kS{0.0f, 1.5f, 4.0f};           // 停驻点 S
-const V3 kP{0.0f, 0.0f, 0.0f};           // 停驻时注视的砖面点 P
-const V3 kStand{1.15f, 1.25f, -3.85f};   // 三件展品之间（绕行时的注视点）
-const V3 kWest{-1.15f, 1.5f, -1.0f};     // 西侧转折点（巷子内，不穿西侧店铺）
-const V3 kGoal{4.6f, 1.5f, -4.1f};       // 东侧终点
+const V3 kC0{0.0f, 1.5f, 8.0f};           // 入口（街口斑马线前）
+const V3 kS{0.0f, 1.5f, 4.0f};            // 停驻点 S（实验二/三机位，保持不变）
+const V3 kP{0.0f, 0.0f, 0.0f};            // 停驻时注视的砖面点 P
+const V3 kEx1{-3.42f, 0.60f, 7.04f};      // #1 小奶娃：茶室门口（街口左手边）
+const V3 kEx2{0.95f, 0.78f, -4.15f};      // #2 奶蛋：北侧波浪雨棚下
+const V3 kEx3{8.38f, 0.80f, -6.36f};      // #3 奶娃：东侧荷塘边
+const V3 kA2{2.60f, 1.5f, -2.90f};        // 雨棚南口（从东侧让开奶蛋约 2.4 m）
+const V3 kC2{3.90f, 1.5f, -4.50f};        // 雨棚北口转角（茶楼在南侧约 1 m 外）
+const V3 kGoal{7.05f, 1.5f, -3.30f};      // 荷塘南岸终点（隔水正对奶娃）
+
+// 小地图覆盖的世界范围：要装下三件展品（x -3.4~8.4，z -6.4~7.0）和整条路线
+constexpr float kMapX0 = -4.6f, kMapX1 = 9.4f;      // x 向西留店铺、向东留荷塘
+constexpr float kMapZ0 = -7.8f, kMapZ1 = 9.2f;      // z 向北留茶楼、向南留街口
 
 // 单段路径：line 为真时只用 p0→p3 直线，否则为三次 Bézier
 struct Seg {
@@ -49,6 +56,7 @@ inline float smoothstep(float e0, float e1, float x) {
 }
 
 inline V3 mix3(V3 a, V3 b, float w) { return add(a, mul(sub(b, a), w)); }
+inline V3 norm3(V3 a) { const float l = dist3(a, V3{0.0f, 0.0f, 0.0f}); return l > 1e-6f ? mul(a, 1.0f / l) : a; }
 
 // 三次 Bézier 求值：B(u) = (1-u)³P0 + 3(1-u)²u P1 + 3(1-u)u² P2 + u³P3
 V3 evalSeg(const Seg &s, float u) {
@@ -78,9 +86,10 @@ struct RouteData {
 
 RouteData buildRoute() {
     RouteData r;
-    r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段
-    r.segs.push_back(Seg{kS, V3{-0.5f, 1.5f, 2.6f}, V3{-1.25f, 1.5f, 0.8f}, kWest, false});
-    r.segs.push_back(Seg{kWest, V3{0.2f, 1.5f, -1.0f}, V3{3.8f, 1.5f, -1.2f}, kGoal, false});
+    r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段 C0 → S
+    r.segs.push_back(Seg{kS, V3{0.60f, 1.5f, 2.10f}, V3{1.60f, 1.5f, -0.80f}, kA2, false});
+    r.segs.push_back(Seg{kA2, V3{2.90f, 1.5f, -3.60f}, V3{3.60f, 1.5f, -4.10f}, kC2, false});
+    r.segs.push_back(Seg{kC2, V3{4.90f, 1.5f, -4.20f}, V3{6.10f, 1.5f, -3.40f}, kGoal, false});
 
     r.cum.push_back(0.0f);
     for (const Seg &s : r.segs) {
@@ -202,8 +211,8 @@ struct MapFrame {
     Box box;
     float scaleX = 1.0f, scaleY = 1.0f, originX = 0.0f, originY = 0.0f;
 
-    float px(float x) const { return originX + (x + 5.2f) * scaleX; }
-    float py(float z) const { return originY + (z + 5.6f) * scaleY; }
+    float px(float x) const { return originX + (x - kMapX0) * scaleX; }
+    float py(float z) const { return originY + (z - kMapZ0) * scaleY; }
 };
 
 } // namespace
@@ -266,18 +275,52 @@ Camera follow(float t) {
     Camera cam;
     cam.position = evalSeg(r.segs[seg], u);
 
-    // 2) 视线方向：
-    //    直行段保持水平看向 -Z；过 S 后先平滑转到 P（砖面），再平滑转到展台中心
-    const float sS = r.cum[1];                                   // S 处的弧长
-    const V3 straight = add(cam.position, V3{0.0f, 0.0f, -1.0f});
-    if (d <= sS) {
-        cam.target = straight;
+    // 2) 视线方向：默认看向前方 2.2 m 处的路线点，走近某件展品时把它拉进画面中心。
+    //    两件展品之间（#2 在西、#3 在东）不能做方向插值——方向会互相抵消导致视线乱转，
+    //    所以按弧长分派"当前展品"，并在转角前后各留一段"只看路"的过渡，视线自然扫过去。
+    const float dAhead = std::min(d + 2.2f, r.total);
+    V3 lookAhead;
+    if (r.total - dAhead < 0.05f) {
+        // 已经贴到终点：前方采样点会和相机重合（方向退化为零向量），改用当前段弦方向
+        const Seg &sg = r.segs[seg];
+        lookAhead = add(cam.position, mul(norm3(sub(sg.p3, sg.p0)), 2.2f));
     } else {
-        const float uu = (r.total - sS) > 1e-6f ? (d - sS) / (r.total - sS) : 0.0f;
-        const float wLookP = smoothstep(0.0f, 0.12f, uu);        // 0→1：转看 P
-        const float wStand = smoothstep(0.45f, 1.0f, uu);        // 0→1：转看展台
-        cam.target = mix3(mix3(straight, kP, wLookP), kStand, wStand);
+        int segA = 0;
+        float uA = 0.0f;
+        locate(r, dAhead, segA, uA);
+        lookAhead = evalSeg(r.segs[segA], uA);
     }
+    V3 dirAhead = norm3(sub(lookAhead, cam.position));
+    if (dist3(dirAhead, V3{0.0f, 0.0f, 0.0f}) < 0.5f) dirAhead = V3{0.0f, 0.0f, -1.0f};
+
+    const float dCorner = r.cum[3];                          // 雨棚北口转角处的弧长
+    const float g1 = 1.0f - smoothstep(2.60f, 4.20f, d);     // 街口看 #1：走过就交还给路
+    const float g2 = 1.0f - smoothstep(dCorner - 0.60f, dCorner + 0.20f, d);   // 转角后不再回头看 #2
+    const float g3 = smoothstep(dCorner + 0.20f, dCorner + 1.40f, d);          // 转角后展开 #3
+    // #2 用"距离钟形"：约 4 m 处最好看；贴到 2 m 以内就交还给路（不然贴着展台只看到鼻子）
+    const float dist2 = dist3(cam.position, kEx2);
+    const float a2 = clamp01(1.0f - std::fabs(dist2 - 4.2f) / 2.6f) * g2;
+    const float a3 = (1.0f - smoothstep(2.50f, 8.50f, dist3(cam.position, kEx3))) * g3;
+
+    V3 dirEx = dirAhead;
+    float wAim = 0.0f;
+    if (d < dCorner) {
+        // 进场段：先看 #1（茶室门口），#1 淡出后由 #2（雨棚下）接上
+        if (g1 >= a2) {
+            dirEx = norm3(sub(kEx1, cam.position));
+            wAim = g1;
+        } else {
+            dirEx = norm3(sub(kEx2, cam.position));
+            wAim = a2;
+        }
+    } else {
+        // 离场段：只看荷塘边的 #3
+        dirEx = norm3(sub(kEx3, cam.position));
+        wAim = a3;
+    }
+
+    const V3 dirFinal = norm3(mix3(dirAhead, dirEx, clamp01(wAim)));
+    cam.target = add(cam.position, mul(dirFinal, 3.0f));
 
     // 3) 投影参数保持统一约定（60° / 4:3 / 近 1 / 远 40），不在这里改
     cam.up = V3{0.0f, 1.0f, 0.0f};
@@ -291,8 +334,8 @@ void drawMap(Image &frame, const State &state) {
     if (frame.width < 300 || frame.height < 280) return;   // 帧太小或为空（控制台降级）直接跳过
 
     // 小地图：按世界宽高比贴合，放右下角
-    const float worldW = 10.4f, worldH = 14.0f;            // x∈[-5.2,5.2]，z∈[-5.6,8.4]
-    const float s = std::min(200.0f / worldW, 230.0f / worldH);
+    const float worldW = kMapX1 - kMapX0, worldH = kMapZ1 - kMapZ0;
+    const float s = std::min(196.0f / worldW, 226.0f / worldH);
     const float cw = worldW * s, ch = worldH * s;
     const float pad = 8.0f, margin = 12.0f;
     Box content{frame.width - margin - cw, frame.height - margin - ch,
@@ -319,16 +362,26 @@ void drawMap(Image &frame, const State &state) {
 
     // 3) 街区边界（裁剪框就是这条边界，路线超出的部分会被裁掉）
     Box world = content;
-    const float bx0 = mf.px(-5.2f), bx1 = mf.px(5.2f);
-    const float bz0 = mf.py(-5.6f), bz1 = mf.py(8.4f);
+    const float bx0 = mf.px(kMapX0), bx1 = mf.px(kMapX1);
+    const float bz0 = mf.py(kMapZ0), bz1 = mf.py(kMapZ1);
     drawLine(frame, world, bx0, bz0, bx1, bz0, border, 0.95f, 2);
     drawLine(frame, world, bx1, bz0, bx1, bz1, border, 0.95f, 2);
     drawLine(frame, world, bx1, bz1, bx0, bz1, border, 0.95f, 2);
     drawLine(frame, world, bx0, bz1, bx0, bz0, border, 0.95f, 2);
 
-    // 4) 三件展品（#1/#2/#3）用三个小方块标出
-    const float ex[3] = {-0.95f, 0.95f, 3.35f};
-    const float ez[3] = {-3.65f, -4.15f, -3.55f};
+    // 3.5) 建筑块：西侧店铺、北端茶楼、东侧书店，用暗灰实心块占位（不可走）
+    const RGB blockColor{0.16f, 0.17f, 0.19f};
+    struct Block { float x0, z0, x1, z1; };
+    const Block blocks[3] = {
+        {-5.05f, -5.60f, -2.00f, 3.10f},        // 西侧店铺（实验墙所在）
+        {-2.10f, -6.76f, 5.20f, -5.58f},         // 北端茶楼
+        { 4.60f, -2.60f, 9.80f, 4.60f}};         // 东侧书店
+    for (const Block &b : blocks)
+        fillBox(frame, Box{mf.px(b.x0), mf.py(b.z0), mf.px(b.x1), mf.py(b.z1)}, blockColor, 0.92f);
+
+    // 4) 三件展品（#1 茶室门口 / #2 雨棚下 / #3 荷塘边）用三个小方块标出
+    const float ex[3] = {kEx1.x, kEx2.x, kEx3.x};
+    const float ez[3] = {kEx1.z, kEx2.z, kEx3.z};
     for (int i = 0; i < 3; ++i) {
         const float x = mf.px(ex[i]), y = mf.py(ez[i]);
         fillBox(frame, Box{x - 4, y - 4, x + 4, y + 4}, RGB{0.98f, 0.72f, 0.42f}, 0.95f);
