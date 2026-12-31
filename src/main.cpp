@@ -9,6 +9,7 @@
 #endif
 
 #include "street.hpp"
+#include "scene/lod.hpp"
 
 #if defined(STREET_HAS_GLUT)
 #define GLUT_DISABLE_ATEXIT_HACK
@@ -225,7 +226,7 @@ struct FreeCamera {
 };
 
 struct App {
-    Scene scene;
+    ViewerScene viewer;
     State state;
     int subdivisions = 8;               // 雨棚每个方向的段数（8 -> 128 个三角形）
     bool touring = true;                // 自动沿路线漫游（按 1/2/3 进实验后停止，按 H 回到路线）
@@ -243,18 +244,6 @@ struct App {
 };
 
 App g_app;
-
-void refreshScene() {
-    g_app.scene = buildScene(g_app.state, g_app.subdivisions);
-}
-
-bool sceneInputsChanged(const State &a, const State &b) {
-    return a.experiment != b.experiment || a.after != b.after ||
-           a.baffle.x != b.baffle.x || a.baffle.y != b.baffle.y || a.baffle.z != b.baffle.z ||
-           a.light.x != b.light.x || a.light.y != b.light.y || a.light.z != b.light.z ||
-           a.wallAlbedo.r != b.wallAlbedo.r || a.wallAlbedo.g != b.wallAlbedo.g ||
-           a.wallAlbedo.b != b.wallAlbedo.b;
-}
 
 // 仅用于检查场景装配。沿用原有 State、单点光和 render，独立于实验快照与 follow。
 State sceneView(int key) {
@@ -277,7 +266,7 @@ State sceneView(int key) {
         s.camera = Camera{{1.36f,1.38f,-1.22f},{1.19f,1.23f,-4.15f}};
         s.light = {2.65f,2.86f,.85f}; s.exposure = 1.09f;
         break;
-    case '9': // 奶娃
+    case '9': // 奶蛙
         s.camera = Camera{{7.6f,1.27f,-4.12f},{8.38f,1.02f,-6.36f}};
         s.light = {6.35f,3.48f,-1.41f}; s.exposure = 1.27f;
         break;
@@ -763,8 +752,12 @@ void advanceTour(int /*value*/) {
         dt = 100;                       // 掉帧时夹紧，避免相机瞬移
     }
     if (g_app.cameraMode == CameraMode::Free) {
+        const Camera previous = g_app.state.camera;
         g_app.freeCamera.update(static_cast<float>(dt) / 1000.0f, g_app.state.camera);
-    } else if (g_app.touring && !g_app.state.paused) {
+        auto changed = [](V3 a,V3 b){return a.x!=b.x || a.y!=b.y || a.z!=b.z;};
+        if (changed(previous.position,g_app.state.camera.position) ||
+            changed(previous.target,g_app.state.camera.target)) glutPostRedisplay();
+    } else if (g_app.touring && !g_app.state.paused && dt>0 && g_app.state.tourT<1.f) {
         const float kDurationMs = 24000.0f;
         float t = g_app.state.tourT + static_cast<float>(dt) / kDurationMs;
         if (t > 1.0f) {
@@ -772,14 +765,15 @@ void advanceTour(int /*value*/) {
         }
         g_app.state.tourT = t;
         g_app.state.camera = follow(t); // follow 返回的投影参数即统一约定（60° / 4:3 / 1 / 40）
+        glutPostRedisplay();
     }
-    glutPostRedisplay();
     glutTimerFunc(33, advanceTour, 0);
 }
 
 void display() {
     // 每帧：CPU 渲染三维场景为图像，再叠加二维导航小地图，最后整幅像素输出。
-    Image frame = render(g_app.scene, g_app.state);
+    const Scene& scene = g_app.viewer.prepare(g_app.state, g_app.subdivisions);
+    Image frame = render(scene, g_app.state);
     if (!g_app.preview && !g_app.state.showShadowMap) {
         drawMap(frame, g_app.state);    // M 灯深度图预览时不叠小地图，避免压住深度图
     }
@@ -806,6 +800,12 @@ void display() {
     }
 
     drawCameraHud();
+    if (g_app.subdivisions != 8 && !g_app.state.experiment && !g_app.state.showShadowMap) {
+        char text[80];
+        const int n = g_app.subdivisions;
+        std::snprintf(text,sizeof(text),"B  Bezier canopy   %d x %d   %d triangles",n,n,2*n*n);
+        drawHudLine(12.f,14.f,text);
+    }
     glutSwapBuffers();
 }
 
@@ -842,7 +842,13 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
         return;
     }
 
-    const State before = g_app.state;
+    if (key == 'b' || key == 'B') {
+        if (!g_app.state.experiment && !g_app.state.showShadowMap) {
+            g_app.subdivisions = g_app.subdivisions == 16 ? 2 : g_app.subdivisions * 2;
+            glutPostRedisplay();
+        }
+        return;
+    }
     if (key >= '4' && key <= '9') {
         g_app.preview = key != '6';
         g_app.manualHold = false;
@@ -867,9 +873,6 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
         g_app.touring = true;           // 回到漫游路线上的 S（handleKey 已置 paused 并看向 P）
         g_app.manualHold = false;
     }
-    if (sceneInputsChanged(before, g_app.state)) {
-        refreshScene();                 // 挡板、灯、墙色或实验切换后按新快照放置 #5～#9
-    }
     glutPostRedisplay();
 }
 
@@ -879,7 +882,7 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
 
 int main(int argc, char **argv) {
     g_app.state = preset(0, false);     // 默认状态：C0，水平看向 -Z
-    refreshScene();
+
 
 #if defined(STREET_HAS_GLUT)
     glutInit(&argc, argv);
@@ -893,18 +896,19 @@ int main(int argc, char **argv) {
     glutMotionFunc(mouseMotion);
     installMouseWheelHook();
     g_app.lastMs = glutGet(GLUT_ELAPSED_TIME);
-    glutTimerFunc(33, advanceTour, 0);  // 约 30 fps 推进漫游并重绘
+    glutTimerFunc(33, advanceTour, 0);  // 轮询输入，只在画面变化时请求重绘
     glutMainLoop();
 #else
     (void)argc;
     (void)argv;
     // 未找到课程 GLUT 包时的控制台降级入口：仍执行一次 CPU 渲染链路，便于无 GUI 环境自检。
-    Image frame = render(g_app.scene, g_app.state);
+    const Scene& scene = g_app.viewer.prepare(g_app.state, g_app.subdivisions);
+    Image frame = render(scene, g_app.state);
     if (!g_app.state.showShadowMap) {
         drawMap(frame, g_app.state);
     }
     std::printf("street: console build (GLUT not found). frame %dx%d, %u meshes\n",
-                frame.width, frame.height, static_cast<unsigned>(g_app.scene.meshes.size()));
+                frame.width, frame.height, static_cast<unsigned>(scene.meshes.size()));
 #endif
     return 0;
 }

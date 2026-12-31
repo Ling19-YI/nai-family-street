@@ -3,6 +3,7 @@
 //       scene：canopy 细分计数、OBJ 读取与材质、buildScene 装配 #1～#9 / 纹理 / 快照放置；
 //       pipeline：transform 投影、cutNear 交点属性、clipCull 实验一 A–D 近平面裁剪。
 #include "street.hpp"
+#include "../src/scene/lod.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -359,6 +360,65 @@ void checkLoadObjParser() {
         CHECK(m.faces[2][0].uv == 1 && m.faces[2][1].uv == 0 && m.faces[2][2].uv == 3);
         // 省略 UV 的面：uv 记为 -1，法线索引为 0
         CHECK(m.faces[3][0].uv == -1 && m.faces[3][0].normal == 0 && m.faces[3][0].position == 0);
+    }
+}
+
+void checkViewerScene() {
+    State s = preset(0, false);
+    s.camera = follow(0);
+    ViewerScene viewer;
+    const Scene& all = viewer.prepare(s, 8, false);
+    const auto* points = all.meshes[0].positions.data();
+    const auto* atlas = all.meshes[14].material.texture.get();
+    const auto depth = shadowMap(all, s).depth;
+    const size_t accents = all.meshes[14].faces.size();
+    const Scene& visible = viewer.prepare(s, 8);
+    CHECK(visible.meshes[14].faces.size() < accents);
+    CHECK(shadowMap(visible, s).depth == depth);
+    for (int n : {16, 2, 4, 8}) {
+        s.light.x += .5f;
+        s.baffle.z += .1f;
+        const Scene& next = viewer.prepare(s, n, false);
+        CHECK(next.meshes[0].positions.data() == points);
+        CHECK(next.meshes[14].material.texture.get() == atlas);
+        CHECK(next.meshes[14].faces.size() == accents);
+        CHECK(next.meshes[3].faces.size() == size_t(2*n*n));
+    }
+    const Scene& exact = viewer.prepare(preset(2,true), 2);
+    CHECK(exact.meshes[3].faces.size() == 128);
+    CHECK(exact.meshes[0].faces.size() == 137658);
+    CHECK(exact.meshes[14].faces.size() > accents);
+    CHECK(viewer.prepare(s, 8).meshes[0].positions.data() == points);
+}
+
+void checkExhibitLod() {
+    State s = preset(0, false);
+    Scene sc = buildScene(s, 8);
+    ExhibitLod lod;
+    lod.reset(sc);
+    const size_t originals[] = {137658, 40564, 62594};
+    const size_t middle[] = {14000, 6500 + 4936, 9600};
+    const size_t far[] = {3199, 1500 + 4936, 2400};
+    const V3 feet[] = {{-3.42f,.010f,7.04f},{.95f,.009f,-4.15f},{8.38f,.022f,-6.36f}};
+    for (int i = 0; i < 3; ++i) {
+        auto count = [&](float distance) {
+            s.camera.position = {feet[i].x, feet[i].y + .85f, feet[i].z + distance};
+            lod.update(sc, s);
+            return sc.meshes[i].faces.size();
+        };
+        CHECK(count(10) == far[i]);
+        CHECK(count(6.8f) == far[i]);
+        CHECK(count(5) == middle[i]);
+        CHECK(count(6.8f) == middle[i]);
+        CHECK(count(2) == originals[i]);
+        CHECK(count(3.4f) == originals[i]);
+        CHECK(count(4) == middle[i]);
+        CHECK(count(3.4f) == middle[i]);
+    }
+    for (int e = 1; e <= 3; ++e) {
+        s = preset(e, false);
+        lod.update(sc, s);
+        for (int i = 0; i < 3; ++i) CHECK(sc.meshes[i].faces.size() == originals[i]);
     }
 }
 
@@ -1127,6 +1187,8 @@ int main() {
     checkLoadObjAssets();
     checkLoadObjParser();
     checkBuildScene();
+    checkExhibitLod();
+    checkViewerScene();
     checkTour();
     checkPipeline();
     checkTraceNearest();

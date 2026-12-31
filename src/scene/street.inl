@@ -70,7 +70,14 @@ void umbrella(Mesh& egg, Mesh& hand, Mesh& trim) {
     translateMesh(trim,origin);
 }
 
-void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
+void lampDetails(Mesh& white, Mesh& dark, V3 light){
+    auto bulb=add3(light,{.30f,.04f,0});
+    addSphere(white,bulb,.146f,14,8);
+    addCylinder(dark,add3(bulb,{0,.115f,0}),add3(bulb,{0,.19f,0}),.195f,16);
+}
+
+void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light,
+                 bool reduced, std::array<size_t,2>& lampStarts){
     // 生成过程中分色建模。出场景前合并为原来的六组街景，避免扩大外部材质表。
     std::array<Mesh,25> pieces;
     auto part=[&](int id,const char* name,RGB rgb)->Mesh&{
@@ -104,6 +111,15 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     auto& sky=part(33,"skyline",{.58f,.72f,.78f});
     auto& silver=part(34,"silver",{.54f,.61f,.65f});
     umbrella(sc.meshes[1],hand,brass);
+    // 仅减少街景圆周和纬线采样，人物、握伞配件和灯具不经过这里。
+    auto segments=[reduced](int n){return reduced ? std::max(5,(2*n+1)/3) : n;};
+    auto bands=[reduced](int n){return reduced ? std::max(3,(2*n+1)/3) : n;};
+    auto streetCylinder=[&](Mesh& m,V3 a,V3 b,float r,int n){
+        addCylinder(m,a,b,r,segments(n));
+    };
+    auto streetOval=[&](Mesh& m,V3 p,V3 r,int n=16,int k=10){
+        oval(m,p,r,segments(n),bands(k));
+    };
     auto atlas=std::make_shared<Texture>();
     if(!loadPPM(assets/"textures"/"signs.ppm",*atlas) || atlas->width<25 || atlas->height<12){
         std::fprintf(stderr,"street: signs.ppm unavailable, using plain panels.\n");
@@ -148,7 +164,7 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     for(float x:{2.35f,5.94f,7.45f}){
         box(dark,x,1.35f,6.42f,.105f,2.7f,.12f);
         box(teal,x,2.62f,7.05f,.11f,.11f,1.9f);
-        addCylinder(dark,{x,2.05f,6.42f},{x,2.65f,7.52f},.043f,10);
+        streetCylinder(dark,{x,2.05f,6.42f},{x,2.65f,7.52f},.043f,10);
     }
     for(float x:{2.72f,4.92f,7.12f})box(white,x,2.66f,7.22f,1.82f,.064f,.13f);
     box(teal,4.9f,2.78f,7.02f,5.73f,.19f,2.03f);
@@ -174,8 +190,8 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
         box(wood,4.08f,.48f,6.75f+.141f*i,3.08f,.085f,.127f);
         box(wood,4.08f,.69f+.119f*i,6.68f,3.08f,.101f,.074f);
     }
-    addCylinder(dark,{1.86f,0,8},{1.86f,2.12f,8},.044f,12);
-    addCylinder(teal,{1.86f,2.15f,7.94f},{1.86f,2.15f,8.05f},.37f,36);
+    streetCylinder(dark,{1.86f,0,8},{1.86f,2.12f,8},.044f,12);
+    streetCylinder(teal,{1.86f,2.15f,7.94f},{1.86f,2.15f,8.05f},.37f,36);
     box(white,1.86f,2.16f,8.06f,.43f,.35f,.035f);
     box(glass,1.86f,2.21f,8.085f,.355f,.152f,.024f);
     for(float x:{1.725f,1.995f})addSphere(dark,{x,1.98f,8.088f},.053f,10,6);
@@ -197,7 +213,7 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
         }
         for(float x:{-9.59f,-4.33f}){
             auto wheel=[&](Mesh& m,float r,float depth){
-                addCylinder(m,{x,.413f,z-.19f*side},{x,.413f,z+side*depth},r,28);
+                streetCylinder(m,{x,.413f,z-.19f*side},{x,.413f,z+side*depth},r,28);
             };
             wheel(rubber,.544f,.093f);wheel(silver,.327f,.114f);wheel(dark,.158f,.13f);
             for(int k=0;k<6;k++) addSphere(white,{x+.23f*std::cos(k*kPi/3),.413f+.23f*std::sin(k*kPi/3),z+side*.137f},.034f,6,4);
@@ -281,31 +297,31 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
         box(wood,4.47f,.26f,z,.42f,.51f,1.42f);
         for(int i=0;i<6;i++){
             float p=z-.59f+i*.23f;
-            oval(i%2?leaf:green,{4.42f,.61f,p},{.23f,.23f,.25f},8,5);
+            streetOval(i%2?leaf:green,{4.42f,.61f,p},{.23f,.23f,.25f},8,5);
             addSphere(i%2?yellow:red,{4.29f,.77f,p},.076f,8,5);
         }
     }
     for(int k=0;k<14;k++)box(k%2?red:white,4.28f,2.79f,-2.12f+.34f*k,1,.185f,.34f);
     for(float z:{-1.65f,.05f,1.75f}){
-        addCylinder(wood,{3.91f,2.37f,z},{3.91f,2.79f,z},.021f,8);
-        oval(red,{3.91f,2.29f,z},{.158f,.21f,.158f});
+        streetCylinder(wood,{3.91f,2.37f,z},{3.91f,2.79f,z},.021f,8);
+        streetOval(red,{3.91f,2.29f,z},{.158f,.21f,.158f});
         box(yellow,3.91f,2.07f,z,.12f,.042f,.12f);
     }
     // 远端的低墙与绿带封住场景边界。
     box(mint,15.62f,1.08f,-6.62f,.31f,2.16f,9.51f);
-    for(int k=0;k<9;k++)oval(k%2?leaf:green,{14.88f,.83f,-10.3f+k},{1.f,1.32f,1.07f},9,6);
+    for(int k=0;k<9;k++)streetOval(k%2?leaf:green,{14.88f,.83f,-10.3f+k},{1.f,1.32f,1.07f},9,6);
     box(sky,-22.f,2.61f,12.4f,2.3f,5.22f,17.2f);
-    for(int k=0;k<9;k++)oval(k%2?green:leaf,{-20.7f,1.2f,5.3f+1.82f*k},{1.1f,2.41f,1.24f},9,6);
+    for(int k=0;k<9;k++)streetOval(k%2?green:leaf,{-20.7f,1.2f,5.3f+1.82f*k},{1.1f,2.41f,1.24f},9,6);
     // 街口导向牌，不进入条纹校准区。
     box(teal,1.43f,4.06f,-1.985f,4.04f,.56f,.137f);
     label(11,1.43f,4.06f,-1.9f,3.86f,.548f);
     for(float u:{.24f,.71f}){
         auto p=canopyPoint(u,0);
-        addCylinder(teal,p,{p.x,3.86f,p.z},.037f,10);
+        streetCylinder(teal,p,{p.x,3.86f,p.z},.037f,10);
     }
     // 01 茶室门前。给小奶娃伸出的手留出空间，茶色木台配黄边。
-    auto disc=[](Mesh& m,V3 c,float y,float top,float r){
-        addCylinder(m,{c.x,y,c.z},{c.x,top,c.z},r,72);
+    auto disc=[&](Mesh& m,V3 c,float y,float top,float r){
+        streetCylinder(m,{c.x,y,c.z},{c.x,top,c.z},r,72);
     };
     auto little=exhibits[0].center;
     disc(wood,little,-.033f,.003f,1.18f);
@@ -314,8 +330,8 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     box(wood,-3.45f,2.37f,5.99f,2.58f,.42f,.12f);
     label(3,-3.45f,2.37f,6.06f,2.48f,.37f);
     for(float x:{-4.92f,-2.05f}){
-        addCylinder(wood,{x,2.17f,5.87f},{x,2.56f,5.87f},.018f,8);
-        oval(red,{x,1.97f,5.87f},{.185f,.264f,.185f});
+        streetCylinder(wood,{x,2.17f,5.87f},{x,2.56f,5.87f},.018f,8);
+        streetOval(red,{x,1.97f,5.87f},{.185f,.264f,.185f});
         box(yellow,x,1.72f,5.87f,.145f,.05f,.145f);
     }
 
@@ -330,7 +346,7 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     box(mint,1.19f,1.38f,-5.547f,3.36f,2.76f,.105f);
     for(int j=0;j<2;j++){
         float r=1.42f-.08f*j;
-        addCylinder(j?hall:salmon,{1.19f,1.33f,-5.487f+j*.035f},{1.19f,1.33f,-5.454f+j*.035f},r,80);
+        streetCylinder(j?hall:salmon,{1.19f,1.33f,-5.487f+j*.035f},{1.19f,1.33f,-5.454f+j*.035f},r,80);
         box(j?hall:salmon,1.19f,.665f,-5.47f+j*.035f,r*2,1.33f,.03f);
     }
     box(salmon,-.88f,2.59f,-5.345f,1.86f,.38f,.17f);
@@ -338,11 +354,11 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     for(int i=0;i<10;i++){
         float x=i<5?-1.67f+i*.222f:3.12f+(i-5)*.403f;
         float y=1.84f+.52f*std::sin(i*2.4f);
-        addCylinder(mint,{x,y,-5.53f},{x,3.17f,-5.53f},.012f,6);
-        oval(i%3?teal:salmon,{x,y,-5.53f},{.069f,.122f,.069f},10,6);
+        streetCylinder(mint,{x,y,-5.53f},{x,3.17f,-5.53f},.012f,6);
+        streetOval(i%3?teal:salmon,{x,y,-5.53f},{.069f,.122f,.069f},10,6);
     }
 
-    // 03 东侧小庭院。池畔步石、荷叶与水纹围绕奶娃，低矮池沿让出脚部视线。
+    // 03 东侧小庭院。池畔步石、荷叶与水纹围绕奶蛙，低矮池沿让出脚部视线。
     const auto frog=exhibits[2].center;
     disc(walk,frog,-.10f,.001f,2.53f);
     disc(teal,frog,.002f,.005f,2.38f);
@@ -353,7 +369,7 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
             auto ripple=[&](int a){
                 return V3{frog.x+r*std::cos(a*kPi/40),.014f,frog.z+r*std::sin(a*kPi/40)};
             };
-            addCylinder(mint,ripple(k),ripple(k+1),.009f,5);
+            streetCylinder(mint,ripple(k),ripple(k+1),.009f,5);
         }
     }
     disc(leaf,frog,.01f,.017f,.92f);
@@ -365,16 +381,16 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
         if(k%3==0){
             for(int n=0;n<6;n++){
                 float b=n*kPi/3;
-                oval(salmon,add3(c,{.093f*std::cos(b),.08f,.093f*std::sin(b)}),{.068f,.092f,.068f},8,6);
+                streetOval(salmon,add3(c,{.093f*std::cos(b),.08f,.093f*std::sin(b)}),{.068f,.092f,.068f},8,6);
             }
-            oval(yellow,add3(c,{0,.13f,0}),{.062f,.055f,.062f},8,6);
+            streetOval(yellow,add3(c,{0,.13f,0}),{.062f,.055f,.062f},8,6);
         }
     }
     for(int k=0;k<19;k++){
         float a=-.22f-k*.15f;
         V3 c{frog.x+2.47f*std::cos(a),.14f,frog.z+2.47f*std::sin(a)};
-        oval(k%2?walk:silver,c,{.28f,.19f,.25f},11,6);
-        oval(k%3?leaf:green,add3(c,{0,.27f,-.34f}),{.62f,.61f+.24f*std::sin(k*1.9f),.54f},10,7);
+        streetOval(k%2?walk:silver,c,{.28f,.19f,.25f},11,6);
+        streetOval(k%3?leaf:green,add3(c,{0,.27f,-.34f}),{.62f,.61f+.24f*std::sin(k*1.9f),.54f},10,7);
     }
     box(mint,8.45f,1.64f,-9.88f,6.79f,3.29f,.39f);
     box(teal,8.45f,3.34f,-9.88f,6.96f,.14f,.53f);
@@ -384,14 +400,14 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     // 由同一控制网求取波浪边梁、支撑柱和棚顶。
     for(float u:{0.f,1.f})for(float v:{0.f,1.f}){
         V3 q=canopyPoint(u,v);
-        addCylinder(teal,{q.x,0,q.z},q,.061f,14);
-        addCylinder(dark,{q.x,0,q.z},{q.x,.27f,q.z},.093f,14);
+        streetCylinder(teal,{q.x,0,q.z},q,.061f,14);
+        streetCylinder(dark,{q.x,0,q.z},{q.x,.27f,q.z},.093f,14);
     }
     for(int i=0;i<32;i++){
         float a=i/32.f,b=(i+1)/32.f;
-        addCylinder(teal,canopyPoint(a,0),canopyPoint(b,0),.065f,10);
-        addCylinder(white,add3(canopyPoint(a,0),{0,.056f,0}),add3(canopyPoint(b,0),{0,.056f,0}),.039f,10);
-        for(float u:{0.f,1.f})addCylinder(teal,canopyPoint(u,a),canopyPoint(u,b),.058f,8);
+        streetCylinder(teal,canopyPoint(a,0),canopyPoint(b,0),.065f,10);
+        streetCylinder(white,add3(canopyPoint(a,0),{0,.056f,0}),add3(canopyPoint(b,0),{0,.056f,0}),.039f,10);
+        for(float u:{0.f,1.f})streetCylinder(teal,canopyPoint(u,a),canopyPoint(u,b),.058f,8);
     }
     // 有分枝的行道树，叶团采用三种色阶。街道两侧树池避开斑马线与候车亭。
     int seed=0;
@@ -399,19 +415,19 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
         float phi=++seed*1.71f;
         box(walk,x,.09f,z,1.35f,.18f,1.35f);
         box(wood,x,.193f,z,1.12f,.04f,1.12f);
-        addCylinder(wood,{x,.17f,z},{x,3.15f*scale,z},.145f*scale,10);
+        streetCylinder(wood,{x,.17f,z},{x,3.15f*scale,z},.145f*scale,10);
         for(int k=0;k<7;k++){
             float a=k*2.4f+phi,r=scale*(.74f+.26f*std::sin(3*a));
             V3 p{x+std::cos(a)*r,(3.17f+.21f*k)*scale,z+std::sin(a)*r};
-            addCylinder(wood,{x,(1.66f+.13f*k)*scale,z},p,.068f*scale,7);
-            oval(k<3?leaf:k<6?green:lime,p,{1.03f*scale,.93f*scale,scale},10,7);
+            streetCylinder(wood,{x,(1.66f+.13f*k)*scale,z},p,.068f*scale,7);
+            streetOval(k<3?leaf:k<6?green:lime,p,{1.03f*scale,.93f*scale,scale},10,7);
             for(int j=0;j<3;j++){
                 V3 q=add3(p,{.75f*std::cos(a+j),.39f*j-.32f,.73f*std::sin(a+j)});
-                oval(j==2?lime:k%2?leaf:green,q,{.62f*scale,.55f*scale,.64f*scale},8,5);
+                streetOval(j==2?lime:k%2?leaf:green,q,{.62f*scale,.55f*scale,.64f*scale},8,5);
             }
         }
-        oval(lime,{x,4.62f*scale,z},{1.15f*scale,.955f*scale,1.22f*scale},11,6);
-        for(int j=0;j<6;j++) oval(j%2?green:leaf,{x+.43f*std::cos(j*1.05f),.31f,z+.43f*std::sin(j*1.05f)},{.29f,.235f,.29f},7,4);
+        streetOval(lime,{x,4.62f*scale,z},{1.15f*scale,.955f*scale,1.22f*scale},11,6);
+        for(int j=0;j<6;j++) streetOval(j%2?green:leaf,{x+.43f*std::cos(j*1.05f),.31f,z+.43f*std::sin(j*1.05f)},{.29f,.235f,.29f},7,4);
     };
     for(float x:{-15.f,-9.5f,-5.92f,8.81f,14.32f})tree(x,7.21f,1.18f);
     for(float x:{-14.f,-7.4f,6.67f,12.65f})tree(x,17.72f,1.04f);
@@ -420,15 +436,14 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     tree(11.37f,-6.88f,1.03f);
     tree(-12.52f,7.3f,.82f);
     for(float x:{1.55f,8.03f}){
-        addCylinder(dark,{x,0,8.29f},{x,.76f,8.29f},.067f,12);
-        addCylinder(yellow,{x,.57f,8.29f},{x,.69f,8.29f},.069f,12);
+        streetCylinder(dark,{x,0,8.29f},{x,.76f,8.29f},.067f,12);
+        streetCylinder(yellow,{x,.57f,8.29f},{x,.69f,8.29f},.069f,12);
     }
     // 校准招牌背框，严守 A、D 仍在正面，避免遮挡边界样本。
     box(wood,-.415f,.751f,6,.053f,1.502f,1.21f);
     // 路灯顶盖与灯珠，可随光源一起移动。
-    auto bulb=add3(light,{.30f,.04f,0});
-    addSphere(white,bulb,.146f,14,8);
-    addCylinder(dark,add3(bulb,{0,.115f,0}),add3(bulb,{0,.19f,0}),.195f,16);
+    const size_t globeStart=white.positions.size(), capStart=dark.positions.size();
+    lampDetails(white,dark,light);
 
     // #10～14 保留原有墙面、屋檐和木构件。#15 汇总标牌、绿化、车辆和展台。
     for(int i=0;i<5;++i){
@@ -442,6 +457,8 @@ void streetBlock(Scene& sc,const std::filesystem::path& assets,V3 light){
     for(int i=5;i<int(pieces.size());++i){
         auto& m=pieces[i];
         const int base=int(accents.positions.size());
+        if(&m==&white) lampStarts[0]=base+globeStart;
+        if(&m==&dark) lampStarts[1]=base+capStart;
         const int ni=int(accents.normals.size());
         const int ti=int(accents.uvs.size());
         accents.positions.insert(accents.positions.end(),m.positions.begin(),m.positions.end());
