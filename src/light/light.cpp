@@ -179,9 +179,13 @@ void rasterLightTriangle(const LightView &view, const V3 tri[3], DepthMap &map) 
 const RGB kSkyTop{0.42f, 0.55f, 0.72f};
 const RGB kSkyBottom{0.78f, 0.80f, 0.82f};
 
-// 阴影比较的偏置：改后态中心深度 4.9910 与接收深度 5 只差 0.009，
+// 阴影比较的基础偏置：改后态中心深度 4.9910 与接收深度 5 只差 0.009，
 // 默认 0.01 贴着边过，这里显式放大到 0.02（板厚折算 0.05，不会漏判改前遮挡）。
+// 实际使用的偏置还会加上斜率相关项，见 shadowVisibility() 里的 slopeBias。
 const float kShadowBias = 0.02f;
+
+// 斜率相关偏置的上限：掠射角下 tan 会冲到几十，封顶防止投影脱离物体（漏光）。
+const float kMaxShadowBias = 0.10f;
 
 // 阴影图灰度预览的深度映射区间（米）：越近越亮，空像素全黑。
 const float kPreviewNear = 0.5f;
@@ -399,7 +403,16 @@ float shadowVisibility(const LightView &view, const DepthMap &map, const V3 &wor
     const int cy = static_cast<int>(fy);
 
     const float nDotL = std::max(0.0f, dot3(n, lightDir));
-    const float bias = kShadowBias * (1.0f + 3.0f * (1.0f - nDotL));
+
+    // 斜率相关偏置：一个 shadow texel 在世界里的横向尺寸 × tan(入射角)，
+    // 就是相邻 texel 之间沿灯视轴的深度跨度；PCF 取 3×3，半径按 2 texel 算。
+    // 墙面这类接近掠射的表面，一行的深度跨度可达几厘米，固定偏置会把它判成自遮挡，
+    // 表现为横向条纹（阴影痤疮）。这里按真实斜率放大，并封顶避免掠射角下漏光太多。
+    const float cosT = std::max(nDotL, 0.05f);
+    const float tanT = std::sqrt(std::max(0.0f, 1.0f - cosT * cosT)) / cosT;
+    const float texelSpan = 2.0f * z * view.tanHalfY / static_cast<float>(map.height);
+    const float slopeBias = 2.0f * tanT * texelSpan;
+    const float bias = std::min(kShadowBias + slopeBias, kMaxShadowBias);
 
     int occluded = 0;
     for (int dy = -1; dy <= 1; ++dy) {
