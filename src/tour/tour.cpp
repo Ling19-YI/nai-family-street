@@ -26,7 +26,7 @@ const V3 kP{0.0f, 0.0f, 0.0f};            // 停驻时注视的砖面点 P
 const V3 kEx1{-3.42f, 0.60f, 7.04f};      // #1 小奶娃：茶室门口（街口左手边）
 const V3 kEx2{0.95f, 0.78f, -4.15f};      // #2 奶蛋：北侧波浪雨棚下
 const V3 kEx3{8.38f, 0.80f, -6.36f};      // #3 奶娃：东侧荷塘边
-const V3 kA2{4.10f, 1.5f, -1.60f};        // 书店西墙外（书店占 x 4.6~9.8 / z -2.6~4.6）
+const V3 kA2{4.10f, 1.5f, -0.82f};        // 书店西墙外，离橱窗前 0.5 m（书店占 x 4.71~10.57 / z -2.32~2.68）
 const V3 kC2{5.60f, 1.5f, -3.10f};        // 过了书店北边界，站到雨棚东侧开阔地中央
 const V3 kGoal{7.05f, 1.5f, -3.30f};      // 荷塘南岸终点（隔水正对奶娃）
 
@@ -87,8 +87,8 @@ struct RouteData {
 RouteData buildRoute() {
     RouteData r;
     r.segs.push_back(Seg{kC0, kC0, kS, kS, true});                        // 入口直行段 C0 → S
-    r.segs.push_back(Seg{kS, V3{1.60f, 1.5f, 2.40f}, V3{3.70f, 1.5f, 0.70f}, kA2, false});
-    r.segs.push_back(Seg{kA2, V3{4.30f, 1.5f, -2.30f}, V3{5.20f, 1.5f, -2.90f}, kC2, false});
+    r.segs.push_back(Seg{kS, V3{1.55f, 1.5f, 2.20f}, V3{3.36f, 1.5f, 1.48f}, kA2, false});
+    r.segs.push_back(Seg{kA2, V3{3.63f, 1.5f, -2.90f}, V3{4.46f, 1.5f, -3.33f}, kC2, false});
     r.segs.push_back(Seg{kC2, V3{6.00f, 1.5f, -3.30f}, V3{6.60f, 1.5f, -3.30f}, kGoal, false});
 
     r.cum.push_back(0.0f);
@@ -298,7 +298,7 @@ Camera follow(float t) {
     if (dist3(dirAhead, V3{0.0f, 0.0f, 0.0f}) < 0.5f) dirAhead = V3{0.0f, 0.0f, -1.0f};
 
     const float dCorner = r.cum[3];                          // 荷塘岸转向处的弧长
-    const float dTurn = r.cum[2];                            // 雨棚东南角（离开 #2 展位）的弧长
+    const float dTurn = r.cum[2];                            // 离开 #2 展位的转向点 A2（雨棚东南侧）的弧长
     const float g1 = 1.0f - smoothstep(7.50f, 9.60f, d);     // 隔马路看 #1：走过斑马线进街口再交还给路
     const float g2 = 1.0f - smoothstep(dTurn - 2.30f, dTurn - 1.20f, d);      // 快出雨棚就交还给路，别半看展品半看墙
     const float g3 = smoothstep(dTurn + 0.30f, dTurn + 1.50f, d);             // 一离开雨棚就把 #3 展开
@@ -336,7 +336,10 @@ Camera follow(float t) {
     const V3 dirFinal = norm3(mix3(dirAhead, dirEx, clamp01(wAim)));
     cam.target = add(cam.position, mul(dirFinal, 3.0f));
 
-    // 3) 投影参数保持统一约定（60° / 4:3 / 近 1 / 远 40），不在这里改
+    // 3) 投影参数：视角与宽高比沿用统一约定（60° / 4:3），只有近平面按步行视角收小到 0.05 m。
+    //    若沿用默认的 1 m 近平面，路线贴着书店橱窗走过时（净距实测 0.1~0.5 m）整块墙会被裁掉，
+    //    画面看起来像从墙里穿过去。0.05 m 与 main.cpp 自由相机取的值一致（main.cpp:327）。
+    cam.nearPlane = 0.05f;
     cam.up = V3{0.0f, 1.0f, 0.0f};
     return cam;
 }
