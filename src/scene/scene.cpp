@@ -6,6 +6,7 @@
 // 纹理全部为线性 RGB 的 PPM(P6)：场景两张由 tools/gen_textures.py 生成，
 // 展品由 Naiwa Hub GLB 转为 OBJ，以 UV 采样 PPM 贴图，来源见 assets/models/NOTICE.md。
 #include "street.hpp"
+#include "lod.hpp"
 
 #include <algorithm>
 #include <array>
@@ -681,7 +682,8 @@ Mesh canopy(int subdivisions) {
     return m;
 }
 
-Scene buildScene(const State &state, int subdivisions) {
+static Scene assembleScene(const State &state, int subdivisions, bool reduced,
+                           std::array<size_t,2>& lampStarts) {
     Scene scene;
     const std::filesystem::path assets = assetsDir();
 
@@ -731,8 +733,67 @@ Scene buildScene(const State &state, int subdivisions) {
     scene.meshes.push_back(makeSign(stripe));             // #8 条纹招牌，A-D 上沿
     scene.meshes.push_back(makeWall(state.wallAlbedo));   // #9 西侧建筑一层里的反光墙 R
 
-    streetBlock(scene,assets,state.light);
+    streetBlock(scene,assets,state.light,reduced,lampStarts);
     return scene;
 }
+
+
+// Each .lod entry selects a corner of the original OBJ, preserving the
+// independent position, UV and normal indices, even across texture seams.
+void ExhibitLod::reset(const Scene& full) {
+    models = {};
+    const auto dir = assetsDir() / "models";
+    for (size_t i = 0; i < models.size() && i < full.meshes.size(); ++i) {
+        const Mesh& mesh = full.meshes[i];
+        if (mesh.object != int(i + 1) || mesh.faces.empty()) continue;
+        std::ifstream in(dir / (mesh.name + ".lod"));
+        size_t base = 0;
+        if (!(in >> base) || !base || base > mesh.faces.size() ||
+            (i != 1 && base != mesh.faces.size())) continue;
+        auto read = [&](Faces& faces) {
+            size_t count = 0;
+            if (!(in >> count) || !count || count >= base) return false;
+            faces.resize(count);
+            for (auto& tri : faces) {
+                for (auto& corner : tri) {
+                    size_t index;
+                    if (!(in >> index) || index / 3 >= base) return false;
+                    corner = mesh.faces[index / 3][index % 3];
+                }
+            }
+            // streetBlock appends umbrella geometry after the egg's OBJ.
+            faces.insert(faces.end(), mesh.faces.begin() + base, mesh.faces.end());
+            return true;
+        };
+        auto& levels = models[i];
+        levels.ready = read(levels.faces[1]) && read(levels.faces[2]);
+    }
+}
+
+void ExhibitLod::update(Scene& scene, const State& state) {
+    for (size_t i = 0; i < models.size() && i < scene.meshes.size(); ++i) {
+        auto& levels = models[i];
+        auto& mesh = scene.meshes[i];
+        if (!levels.ready || mesh.object != int(i + 1)) continue;
+        const V3 center = add3(exhibits[i].center, {0, 0.85f, 0});
+        const float distance = length3(sub3(state.camera.position, center));
+        // Hysteresis prevents flicker near a boundary. All experiments use originals.
+        const float nearLimit = levels.active == 0 ? 3.5f : 3.2f;
+        const float farLimit = levels.active == 2 ? 6.5f : 7.0f;
+        const int next = state.experiment != 0 || distance <= nearLimit ? 0 :
+                         distance <= farLimit ? 1 : 2;
+        if (next == levels.active) continue;
+        mesh.faces.swap(levels.faces[levels.active]);
+        mesh.faces.swap(levels.faces[next]);
+        levels.active = next;
+    }
+}
+
+Scene buildScene(const State& state, int subdivisions) {
+    std::array<size_t,2> unused{};
+    return assembleScene(state, subdivisions, false, unused);
+}
+
+#include "viewer.inl"
 
 } // namespace street

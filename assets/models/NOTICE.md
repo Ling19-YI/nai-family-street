@@ -4,9 +4,26 @@
 |---|---|---|---:|---:|
 | 01 茶室 · 小奶娃 | `little.obj` | [小奶蛙 Little Naiwa](https://naiwahub.com/zh/assets?character=little) | 137,658 | 1.53 m |
 | 02 雨棚 · 奶蛋 | `naidan.obj` | [奶蛋 NaiDan](https://naiwahub.com/zh/assets?character=egg) | 35,628 | 1.65 m |
-| 03 荷塘 · 奶娃 | `naiwa.obj` | [奶蛙 Naiwa](https://naiwahub.com/zh/assets?character=frog) | 62,594 | 1.85 m |
+| 03 荷塘 · 奶蛙 | `naiwa.obj` | [奶蛙 Naiwa](https://naiwahub.com/zh/assets?character=frog) | 62,594 | 1.85 m |
 
-三份模型合计 235,880 个三角面，未做顶点聚类。展签沿用本作业的“小奶娃”和“奶娃”写法。实验编号 #1、#2、#3 保持原顺序。三个模型的脚底均位于局部坐标 y=0，朝向 +Z。
+三份模型合计 235,880 个三角面，未做顶点聚类。展签沿用本作业的“小奶娃”和“奶蛙”写法。实验编号 #1、#2、#3 保持原顺序。三个模型的脚底均位于局部坐标 y=0，朝向 +Z。
+
+## 漫游模型精度
+
+交互程序按相机到每个展品脚底上方 0.85 m 的距离独立切换三角面。靠近时在 6.5 m 和 3.2 m 切换到中景、原始模型，远离时在超过 3.5 m 和 7 m 后切换回中景、远景，避免在分界附近来回跳动。实验 1～3 始终使用原始模型。黑伞等程序化配件保持原精度。
+
+| 模型本体 | 近景 | 中景 | 远景 |
+|---|---:|---:|---:|
+| little | 137658 | 14000 | 3199 |
+| naidan | 35628 | 6500 | 1500 |
+| naiwa | 62594 | 9600 | 2400 |
+
+同名 .lod 文件通过原 OBJ 的三角面角点编号引用原始位置、UV 和法线。替换 OBJ 后必须同步重新生成对应 .lod，或移除旧 .lod 使用原始网格。生成工具会保留最低点并把纹理坐标、法线计入简化误差。运行程序不需要 Node.js。在工程根目录使用以下命令离线处理已准备好的模型，首次安装依赖需要联网。
+
+```powershell
+npm install --prefix build/lod-tools meshoptimizer@0.24.0
+node tools/build_lod.cjs ./build/lod-tools/node_modules/meshoptimizer
+```
 
 ## 第一站的实际处理
 
@@ -30,7 +47,7 @@ python tools/glb_to_obj.py frog.glb assets/models/naiwa 1.85 --grid 0 --max-tex 
 
 将 `little.obj`、`little.mtl` 和 `little.ppm` 放在同一目录，场景中用 `loadObj` 读取 `little.obj`。OBJ 的 v 记录只有三个空间坐标，三角面按位置、UV、法线分别索引。MTL 的 `map_Kd` 以相对路径读取 P6 格式的 PPM。运行时不依赖 GLB、Python 或顶点色扩展。
 
-奶蛋和奶娃沿用 2026-12-22 下载的模型。转换工具使用 ffmpeg 解码贴图，最长边为 512 像素。奶娃的配色从 emissiveTexture 读取。奶蛋的手臂、手掌、伞布、伞杆、伞骨和弯柄在 `src/scene/street.inl` 生成并随展位共同定位。
+奶蛋和奶蛙沿用 2026-12-22 下载的模型。转换工具使用 ffmpeg 解码贴图，最长边为 512 像素。奶蛙的配色从 emissiveTexture 读取。奶蛋的手臂、手掌、伞布、伞杆、伞骨和弯柄在 `src/scene/street.inl` 生成并随展位共同定位。
 
 ## 使用范围
 
