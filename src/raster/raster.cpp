@@ -6,6 +6,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace street {
@@ -46,6 +49,215 @@ float edgeFunction(const ScreenPoint &a, const ScreenPoint &b, float px, float p
 // 砖面 UV 会大于 1，因此使用 Repeat 寻址；负 UV 也归一化到 [0,1)。
 float repeatUV(float value) {
     return value - std::floor(value);
+}
+
+// ---------------------------------------------------------------------------
+// 相机光栅路径使用的软件 mipmap 与三线性采样。
+// 公共 sampleTexture() 仍保留为最近邻基础采样，供接口测试和无光屏幕导数的
+// 光追路径使用；这里只在逐像素光栅化时根据 UV 屏幕变化率选择过滤层级。
+// ---------------------------------------------------------------------------
+
+struct MipLevel {
+    int width = 0;
+    int height = 0;
+    std::vector<RGB> pixels;
+};
+
+struct MipChain {
+    std::vector<MipLevel> levels;
+};
+
+struct CachedMipChain {
+    std::shared_ptr<const Texture> owner;  // 防止缓存期间纹理解放后地址被复用
+    MipChain chain;
+};
+
+RGB mixColor(const RGB &a, const RGB &b, float t) {
+    return RGB{
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+    };
+}
+
+int wrapRepeatCoord(int coord, int size) {
+    coord %= size;
+    if (coord < 0) {
+        coord += size;
+    }
+    return coord;
+}
+
+MipChain buildMipChain(const Texture &texture) {
+    MipChain chain;
+    MipLevel base;
+    base.width = texture.width;
+    base.height = texture.height;
+    base.pixels = texture.pixels;
+    chain.levels.push_back(std::move(base));
+
+    while (chain.levels.back().width > 1 || chain.levels.back().height > 1) {
+        const MipLevel &prev = chain.levels.back();
+        MipLevel next;
+        next.width = std::max(1, prev.width / 2);
+        next.height = std::max(1, prev.height / 2);
+        next.pixels.resize(static_cast<std::size_t>(next.width) * next.height);
+
+        for (int y = 0; y < next.height; ++y) {
+            const int sy0 = 2 * y;
+            const int sy1 = std::min(sy0 + 1, prev.height - 1);
+            for (int x = 0; x < next.width; ++x) {
+                const int sx0 = 2 * x;
+                const int sx1 = std::min(sx0 + 1, prev.width - 1);
+                const RGB &p00 = prev.pixels[sy0 * prev.width + sx0];
+                const RGB &p10 = prev.pixels[sy0 * prev.width + sx1];
+                const RGB &p01 = prev.pixels[sy1 * prev.width + sx0];
+                const RGB &p11 = prev.pixels[sy1 * prev.width + sx1];
+
+                RGB &dst = next.pixels[y * next.width + x];
+                dst.r = (p00.r + p10.r + p01.r + p11.r) * 0.25f;
+                dst.g = (p00.g + p10.g + p01.g + p11.g) * 0.25f;
+                dst.b = (p00.b + p10.b + p01.b + p11.b) * 0.25f;
+            }
+        }
+        chain.levels.push_back(std::move(next));
+    }
+
+    return chain;
+}
+
+class MipChainCache {
+public:
+    CachedMipChain &get(const std::shared_ptr<const Texture> &texture) {
+        const Texture *key = texture.get();
+        auto it = chains_.find(key);
+        if (it == chains_.end()) {
+            CachedMipChain entry;
+            entry.owner = texture;
+            entry.chain = buildMipChain(*texture);
+            it = chains_.emplace(key, std::move(entry)).first;
+        }
+        return it->second;
+    }
+
+    void sweep(const std::unordered_set<const Texture *> &liveTextures) {
+        for (auto it = chains_.begin(); it != chains_.end();) {
+            if (liveTextures.find(it->first) == liveTextures.end()) {
+                it = chains_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+private:
+    std::unordered_map<const Texture *, CachedMipChain> chains_;
+};
+
+MipChainCache &mipChainCache() {
+    static MipChainCache cache;
+    return cache;
+}
+
+RGB sampleMipLevel(const MipLevel &level, V2 uv) {
+    const float u = repeatUV(uv.x);
+    const float v = repeatUV(uv.y);
+
+    // 纹素中心位于 (i+0.5)/size；减 0.5 后用 floor 得到双线性的左下纹素。
+    const float fx = u * static_cast<float>(level.width) - 0.5f;
+    const float fy = v * static_cast<float>(level.height) - 0.5f;
+    const int x0 = static_cast<int>(std::floor(fx));
+    const int y0 = static_cast<int>(std::floor(fy));
+    const float tx = fx - static_cast<float>(x0);
+    const float ty = fy - static_cast<float>(y0);
+
+    const int xi0 = wrapRepeatCoord(x0, level.width);
+    const int yi0 = wrapRepeatCoord(y0, level.height);
+    const int xi1 = wrapRepeatCoord(x0 + 1, level.width);
+    const int yi1 = wrapRepeatCoord(y0 + 1, level.height);
+
+    const RGB &c00 = level.pixels[yi0 * level.width + xi0];
+    const RGB &c10 = level.pixels[yi0 * level.width + xi1];
+    const RGB &c01 = level.pixels[yi1 * level.width + xi0];
+    const RGB &c11 = level.pixels[yi1 * level.width + xi1];
+
+    const RGB lower = mixColor(c00, c10, tx);
+    const RGB upper = mixColor(c01, c11, tx);
+    return mixColor(lower, upper, ty);
+}
+
+struct UvDerivatives {
+    V2 dx{};  // 每向右一个屏幕像素的 UV 变化
+    V2 dy{};  // 每向下一个屏幕像素的 UV 变化
+};
+
+RGB sampleTextureFiltered(const Material &material, const MipChain &chain,
+                          const V2 &uv, const UvDerivatives &derivatives) {
+    if (chain.levels.empty()) {
+        return material.albedo;
+    }
+
+    const MipLevel &base = chain.levels.front();
+    const float dudxTex = derivatives.dx.x * static_cast<float>(base.width);
+    const float dvdxTex = derivatives.dx.y * static_cast<float>(base.height);
+    const float dudyTex = derivatives.dy.x * static_cast<float>(base.width);
+    const float dvdyTex = derivatives.dy.y * static_cast<float>(base.height);
+
+    const float footprintX = std::sqrt(dudxTex * dudxTex + dvdxTex * dvdxTex);
+    const float footprintY = std::sqrt(dudyTex * dudyTex + dvdyTex * dvdyTex);
+    const float footprint = std::max(footprintX, footprintY);
+
+    // 放大时 footprint < 1，LOD 截到 0，只做基础层双线性；缩小时在相邻 mip 层间三线性混合。
+    float lod = std::log2(std::max(footprint, 1e-6f));
+    lod = std::clamp(lod, 0.0f, static_cast<float>(chain.levels.size() - 1));
+
+    const int level0 = static_cast<int>(std::floor(lod));
+    const float fraction = lod - static_cast<float>(level0);
+    const int level1 = std::min(level0 + 1, static_cast<int>(chain.levels.size() - 1));
+
+    RGB texel;
+    if (level1 == level0 || fraction <= 1e-6f) {
+        texel = sampleMipLevel(chain.levels[level0], uv);
+    } else {
+        const RGB color0 = sampleMipLevel(chain.levels[level0], uv);
+        const RGB color1 = sampleMipLevel(chain.levels[level1], uv);
+        texel = mixColor(color0, color1, fraction);
+    }
+
+    return RGB{
+        texel.r * material.albedo.r,
+        texel.g * material.albedo.g,
+        texel.b * material.albedo.b,
+    };
+}
+
+// 仿射量 f 在三角形屏幕空间中的 x/y 梯度。面积为有向边函数面积，绕序为负时同样成立。
+struct AffineGradient {
+    float dx = 0.0f;
+    float dy = 0.0f;
+};
+
+AffineGradient affineGradient(float f0, float f1, float f2,
+                              const ScreenPoint &s0, const ScreenPoint &s1,
+                              const ScreenPoint &s2, float area) {
+    const float dx1 = s1.x - s0.x;
+    const float dy1 = s1.y - s0.y;
+    const float dx2 = s2.x - s0.x;
+    const float dy2 = s2.y - s0.y;
+    const float df1 = f1 - f0;
+    const float df2 = f2 - f0;
+
+    return AffineGradient{
+        (df1 * dy2 - dy1 * df2) / area,
+        (dx1 * df2 - df1 * dx2) / area,
+    };
+}
+
+// A=UV/w、B=1/w 均为屏幕仿射量；透视校正 UV=A/B，因此 dUV 用商的导数计算。
+float quotientUvGradient(float numerator, float denominator,
+                         float gradNumerator, float gradDenominator) {
+    return (gradNumerator * denominator - numerator * gradDenominator) /
+           (denominator * denominator);
 }
 
 } // namespace
@@ -100,12 +312,17 @@ std::vector<Fragment> rasterize(const std::vector<Tri> &tris, const Scene &scene
     // 对象编号为小整数（#1～#9 实验对象 + #10～#15 巷子建筑），用小数组避免每个三角形遍历全部 Mesh。
     constexpr int kMaxObjectId = 32;
     std::array<const Material *, kMaxObjectId> materials{};
+    std::unordered_set<const Texture *> liveTextures;
     for (const Mesh &mesh : scene.meshes) {
         if (mesh.object >= 1 && mesh.object < kMaxObjectId &&
             materials[static_cast<std::size_t>(mesh.object)] == nullptr) {
             materials[static_cast<std::size_t>(mesh.object)] = &mesh.material;
         }
+        if (mesh.material.texture) {
+            liveTextures.insert(mesh.material.texture.get());
+        }
     }
+    mipChainCache().sweep(liveTextures);
 
     // 先为每个像素保存本轮最近片元。这样即使远处三角形先提交、近处三角形后提交，
     // 返回数组中也不会残留已经被覆盖的旧片元。
@@ -162,6 +379,29 @@ std::vector<Fragment> rasterize(const std::vector<Tri> &tris, const Scene &scene
             materials[static_cast<std::size_t>(tri.object)] != nullptr) {
             material = materials[static_cast<std::size_t>(tri.object)];
         }
+
+        const MipChain *mipChain = nullptr;
+        if (material->texture) {
+            mipChain = &mipChainCache().get(material->texture).chain;
+        }
+
+        // 1/w 与 UV/w 在屏幕空间都是仿射量，可在三角形外统一求导，供每个片元选 LOD。
+        const float invW0 = 1.0f / w0;
+        const float invW1 = 1.0f / w1;
+        const float invW2 = 1.0f / w2;
+        const float uOverW0 = v0.uv.x * invW0;
+        const float uOverW1 = v1.uv.x * invW1;
+        const float uOverW2 = v2.uv.x * invW2;
+        const float vOverW0 = v0.uv.y * invW0;
+        const float vOverW1 = v1.uv.y * invW1;
+        const float vOverW2 = v2.uv.y * invW2;
+
+        const AffineGradient gradInvW =
+            affineGradient(invW0, invW1, invW2, s0, s1, s2, area);
+        const AffineGradient gradUOverW =
+            affineGradient(uOverW0, uOverW1, uOverW2, s0, s1, s2, area);
+        const AffineGradient gradVOverW =
+            affineGradient(vOverW0, vOverW1, vOverW2, s0, s1, s2, area);
 
         for (int y = minY; y <= maxY; ++y) {
             for (int x = minX; x <= maxX; ++x) {
@@ -222,7 +462,21 @@ std::vector<Fragment> rasterize(const std::vector<Tri> &tris, const Scene &scene
                         lambda2 * v2.uv.y / w2,
                 };
                 const V2 uv = recoverUV(uvOverW, invW);
-                const RGB texColor = sampleTexture(*material, uv);
+
+                UvDerivatives uvDerivatives;
+                uvDerivatives.dx = V2{
+                    quotientUvGradient(uvOverW.x, invW, gradUOverW.dx, gradInvW.dx),
+                    quotientUvGradient(uvOverW.y, invW, gradVOverW.dx, gradInvW.dx),
+                };
+                uvDerivatives.dy = V2{
+                    quotientUvGradient(uvOverW.x, invW, gradUOverW.dy, gradInvW.dy),
+                    quotientUvGradient(uvOverW.y, invW, gradVOverW.dy, gradInvW.dy),
+                };
+
+                const RGB texColor =
+                    mipChain != nullptr
+                        ? sampleTextureFiltered(*material, *mipChain, uv, uvDerivatives)
+                        : material->albedo;
 
                 Fragment fragment;
                 fragment.x = x;

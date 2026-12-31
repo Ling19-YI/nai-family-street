@@ -110,6 +110,8 @@ ctest --test-dir build -C Debug --output-on-failure
   - `rasterize` 的屏幕映射按左上原点：`sx = (ndc_x*0.5 + 0.5) * W`、`sy = (0.5 - ndc_y*0.5) * H`；
     深度量纲为 `clip.w`（正向、越大越远），片元按 `1/w` 透视校正插值后取倒数；
     UV 同样对 `uv/w`、`1/w` 插值，再用 `recoverUV` 还原。
+  - 相机光栅路径按 UV 的屏幕空间导数选择 mip 层级，并在相邻层级间做三线性过滤；
+    公共 `sampleTexture()` 保留为 Repeat + 最近邻基础采样，供接口算例和光追路径使用。
   - 灯视角（`shadowMap`）复用同一 `transform` / `clipCull`，深度图存 `clip.w`。
 
 ## 场景与资源（scene，胡智杰）

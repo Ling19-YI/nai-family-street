@@ -1107,6 +1107,32 @@ void checkRaster() {
     const RGB sampled = sampleTexture(material, V2{1.25f, -0.25f});
     CHECK(nearRGB(sampled, RGB{0.0f, 0.0f, 0.25f}));
 
+    // 同一材质送入光栅路径时，高频 UV 缩小到远小于一个纹素间距，应选到最后一级
+    // 1×1 mip（四纹素均值 0.5 灰），而不是在最近邻纹素之间随机跳变。
+    Scene filteredScene;
+    Mesh filteredMesh;
+    filteredMesh.object = 8;
+    filteredMesh.material = material;
+    filteredScene.meshes.push_back(filteredMesh);
+
+    Tri minifiedTriangle = rasterTestTriangle(2.0f, 8);
+    for (int i = 0; i < 3; ++i) {
+        minifiedTriangle.v[i].uv.x *= 100.0f;
+        minifiedTriangle.v[i].uv.y *= 100.0f;
+    }
+
+    DepthMap minifiedDepth(8, 8);
+    const std::vector<Fragment> minifiedFragments =
+        rasterize(std::vector<Tri>{minifiedTriangle}, filteredScene, minifiedDepth);
+    CHECK(!minifiedFragments.empty());
+
+    bool mipAverageOk = !minifiedFragments.empty();
+    for (const Fragment &fragment : minifiedFragments) {
+        mipAverageOk = mipAverageOk &&
+                       nearRGB(fragment.texColor, RGB{0.5f, 0.25f, 0.125f}, 1e-3f);
+    }
+    CHECK(mipAverageOk);
+
     DepthMap depthMap(8, 8);
     const std::vector<Tri> triangles{rasterTestTriangle(2.0f, 8)};
     std::vector<Fragment> fragments = rasterize(triangles, Scene{}, depthMap);
